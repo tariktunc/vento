@@ -36,6 +36,8 @@ stream — so FPS works on any GPU without a vendor SDK.
 - **Every fan on its own** — in Quiet, Normal and Performance the CPU fan, the case fans and
   the graphics card fan (NVIDIA) each take Auto, a fixed percentage or a target RPM that
   Vento holds. AMD and Intel cards keep their own fan control; Vento shows their speed.
+- **Headers on their own** — Settings lets each motherboard fan header run with the case
+  fans, on its own (own speed, curve and Zero RPM) or stay with the BIOS.
 - **Fan calibration** — a one-minute run finds the lowest speed each fan can hold and its
   top speed, so slow settings don't stall it.
 - **Zero RPM** — case fans and graphics card that can stand still may stop below a temperature

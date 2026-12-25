@@ -509,14 +509,14 @@
                     <TextBlock Grid.Column="4" x:Name="FTACpu" Text="Vento curve" Style="{StaticResource Caption}" VerticalAlignment="Center" Visibility="Collapsed"/>
                   </Grid>
                 </Border>
-                <Border x:Name="FRowCase" Style="{StaticResource SettingsCard}">
+<!-- own-rows -->                <Border x:Name="FRowCase" Style="{StaticResource SettingsCard}">
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="76"/><ColumnDefinition Width="160"/></Grid.ColumnDefinitions>
                     <Border Style="{StaticResource IconTile}">
                       <Path Data="{StaticResource FanGeometry}" Style="{StaticResource FluentIcon}" Fill="{StaticResource TextPrimaryBrush}"/>
                     </Border>
                     <StackPanel Grid.Column="1" Margin="16,0" VerticalAlignment="Center">
-                      <TextBlock Text="Case fans" Style="{StaticResource Body}"/>
+                      <TextBlock x:Name="FNCase" Text="Case fans" Style="{StaticResource Body}"/>
                       <TextBlock x:Name="FTCCase" Text="" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                     <Border Grid.Column="2" x:Name="FUHCase" Style="{StaticResource SegHost}" Margin="0,0,12,0">
@@ -530,7 +530,7 @@
                     <Slider Grid.Column="4" x:Name="FTSCase" Style="{StaticResource FluentSlider}" Minimum="0" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center"/>
                     <TextBlock Grid.Column="4" x:Name="FTACase" Text="Vento curve" Style="{StaticResource Caption}" VerticalAlignment="Center" Visibility="Collapsed"/>
                   </Grid>
-                </Border>
+                </Border><!-- /own-rows -->
                 <Border x:Name="FRowGpu" Style="{StaticResource SettingsCard}">
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="76"/><ColumnDefinition Width="160"/></Grid.ColumnDefinitions>
@@ -642,7 +642,7 @@
                   <Border Grid.Column="2" Style="{StaticResource SegHost}">
                     <StackPanel Orientation="Horizontal">
                       <RadioButton x:Name="FCvCpu" GroupName="FCv" Style="{StaticResource SegItem}" Content="CPU fan" Tag="cpu"/>
-                      <RadioButton x:Name="FCvCase" GroupName="FCv" Style="{StaticResource SegItem}" Content="Case fans" Tag="case" IsChecked="True"/>
+<!-- own-rows -->                      <RadioButton x:Name="FCvCase" GroupName="FCv" Style="{StaticResource SegItem}" Content="Case fans" Tag="case" IsChecked="True"/><!-- /own-rows -->
                       <RadioButton x:Name="FCvGpu" GroupName="FCv" Style="{StaticResource SegItem}" Content="Graphics card" Tag="gpu"/>
                     </StackPanel>
                   </Border>
@@ -671,18 +671,18 @@
 
               <!-- Zero RPM: rest temperature per fan, the far left is Off -->
               <TextBlock Text="Zero RPM" Style="{StaticResource BodyStrong}" Margin="0,20,0,8"/>
-              <Border x:Name="FZRowCase" Style="{StaticResource SettingsCard}">
+<!-- own-rows -->              <Border x:Name="FZRowCase" Style="{StaticResource SettingsCard}">
                 <Grid>
                   <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="56"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
                   <Border Style="{StaticResource IconTile}"><TextBlock Text="&#xE769;" Style="{StaticResource Glyph}" HorizontalAlignment="Center"/></Border>
                   <StackPanel Grid.Column="1" Margin="16,0" VerticalAlignment="Center">
-                    <TextBlock Text="Case fans" Style="{StaticResource Body}"/>
+                    <TextBlock x:Name="FZNCase" Text="Case fans" Style="{StaticResource Body}"/>
                     <TextBlock x:Name="FZCCase" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
                   </StackPanel>
                   <TextBlock Grid.Column="2" x:Name="FZVCase" Text="Off" Style="{StaticResource Body}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"/>
                   <Slider Grid.Column="3" x:Name="FZSCase" Style="{StaticResource FluentSlider}" Minimum="29" Maximum="60" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center"/>
                 </Grid>
-              </Border>
+              </Border><!-- /own-rows -->
               <Border x:Name="FZRowGpu" Style="{StaticResource SettingsCard}">
                 <Grid>
                   <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="56"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
@@ -716,11 +716,11 @@
                     <TextBlock Text="CPU fan" Style="{StaticResource Body}"/>
                     <TextBlock Grid.Column="1" x:Name="FCalCpu" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
                   </Grid>
-                  <Grid Margin="0,4,0,4">
+<!-- own-rows -->                  <Grid x:Name="FCalRowCase" Margin="0,4,0,4">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBlock Text="Case fans" Style="{StaticResource Body}"/>
+                    <TextBlock x:Name="FCalNCase" Text="Case fans" Style="{StaticResource Body}"/>
                     <TextBlock Grid.Column="1" x:Name="FCalCase" Text="" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
-                  </Grid>
+                  </Grid><!-- /own-rows -->
                   <Grid Margin="0,4,0,4">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock Text="Graphics card" Style="{StaticResource Body}"/>
@@ -1711,11 +1711,11 @@
               </Border>
 
               <TextBlock Text="Fans" Style="{StaticResource BodyStrong}" Margin="0,20,0,8"/>
-              <!-- Case fan group: one row per motherboard header (built by app.ps1) -->
+              <!-- What each header does: one row per motherboard header (built by app.ps1) -->
               <Border Style="{StaticResource Card}" Padding="16,12,16,4">
                 <StackPanel>
-                  <TextBlock Text="Case fan group" Style="{StaticResource Body}"/>
-                  <TextBlock Text="Motherboard fan headers that run together as the case fans" Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                  <TextBlock Text="Motherboard fan headers" Style="{StaticResource Body}"/>
+                  <TextBlock Text="Case group: run together. Own: its own row on the Fans page. BIOS: Vento leaves it alone, the right choice for a pump." Style="{StaticResource Caption}" Margin="0,0,0,6"/>
                   <StackPanel x:Name="CaseGroupRows"/>
                 </StackPanel>
               </Border>

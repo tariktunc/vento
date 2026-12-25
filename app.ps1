@@ -541,7 +541,9 @@ $script:settingsPath = Join-Path $script:AppRoot 'settings.json'
 # --- Fan model -------------------------------------------------------
 # Three fan targets: cpu (cpuFanChannel), case (the case group: the headers
 # in caseGroup, default caseFanChannel only, all on one duty) and gpu (an
-# NVIDIA card's own cooler control through LHM). Per manual mode and per
+# NVIDIA card's own cooler control through LHM). On top of those, up to six
+# board headers can run on their own (h1..h6, header names in fan_own_<n>).
+# Per manual mode and per
 # target the unit is one of:
 #   auto - Vento's built-in smart curve for that fan
 #   pct  - a fixed duty %
@@ -557,7 +559,13 @@ $script:settingsPath = Join-Path $script:AppRoot 'settings.json'
 # .Control.SetDefault / .Value members of the objects handed in.
 # >>> fan-logic
 $script:fanLogic = {
-    $FanTargets = @('cpu', 'case', 'gpu')
+    $FanOwnSlots = @('h1', 'h2', 'h3', 'h4', 'h5', 'h6')
+    $FanTargets = @('cpu', 'case', 'gpu') + $FanOwnSlots
+    # A header named after a pump never runs slower than this, not even in
+    # the calibration.
+    $FanPumpMin = 60
+    function Get-FanOwnKey([string]$slot) { return ('fan_own_{0}' -f $slot.Substring(1)) }
+    function Test-FanPumpName([string]$name) { return ($name -match 'pump|aio|water|w_') }
     $FanModes = @('quiet', 'normal', 'performance')
     $FanCurveTemps = @(40, 55, 70, 80)
     # duty steps of the calibration ramp, held 3 s each (first 8 s, last 6 s)
@@ -589,7 +597,7 @@ $script:fanLogic = {
     $FanLostMs = 10000
 
     # Zero RPM: which targets may rest, and the range of the rest temperature.
-    $FanZeroTargets = @('case', 'gpu')
+    $FanZeroTargets = @('case', 'gpu') + $FanOwnSlots
     $FanZeroMin = 30
     $FanZeroMax = 60
     function Get-FanZeroKey([string]$target) { return ('fan_zero_{0}' -f $target) }
@@ -639,6 +647,9 @@ $script:fanLogic = {
         $rpm = @{ quiet       = @{ cpu = 800;  case = 600;  gpu = 1000 }
                   normal      = @{ cpu = 1100; case = 900;  gpu = 1400 }
                   performance = @{ cpu = 1600; case = 1400; gpu = 2200 } }
+        # an own header starts on Auto; its values are the case fans' ones
+        $own = @{ quiet = 35; normal = 45; performance = 80 }
+        foreach ($m in $FanModes) { foreach ($t in $FanOwnSlots) { $pct[$m][$t] = $own[$m]; $rpm[$m][$t] = $rpm[$m].case } }
         $d = @{}
         foreach ($m in $FanModes) {
             foreach ($t in $FanTargets) {
@@ -653,6 +664,7 @@ $script:fanLogic = {
         }
         $cPct = @{ cpu = @(35, 45, 70, 100); gpu = @(30, 45, 70, 100) }
         $cRpm = @{ cpu = @(800, 1100, 1500, 2000); case = @(500, 800, 1200, 1700); gpu = @(1000, 1400, 2000, 2600) }
+        foreach ($t in $FanOwnSlots) { $cPct[$t] = $cPct.cpu; $cRpm[$t] = $cRpm.case; $d[(Get-FanOwnKey $t)] = '' }
         foreach ($t in $FanTargets) {
             $d[(Get-FanUnitKey 'curve' $t)] = $(if ($t -eq 'case') { 'pct' } else { 'auto' })
             for ($i = 0; $i -lt 4; $i++) {
@@ -725,7 +737,7 @@ $script:fanLogic = {
     function Repair-FanSettings($s) {
         $def = Get-FanDefaults
         foreach ($k in @($def.Keys)) {
-            if (@('caseGroup', 'quietStopBelow', 'quietHoldAt', 'fanCal') -contains $k) { continue }
+            if (@('caseGroup', 'quietStopBelow', 'quietHoldAt', 'fanCal') -contains $k -or $k -like 'fan_own_*') { continue }
             $v = $s[$k]
             if ($k -like '*_unit') {
                 $u = ([string]$v).ToLowerInvariant()
@@ -741,7 +753,17 @@ $script:fanLogic = {
         $cpuCh = [string]$s.cpuFanChannel
         $names = @(@($s.caseGroup) | Where-Object { $null -ne $_ } | ForEach-Object { ([string]$_).Trim() } |
                    Where-Object { $_ -and $_.Length -le 40 -and $_ -ne $cpuCh } | Select-Object -Unique -First 8)
+        # a header runs on its own or in the case group, never both; the
+        # group keeps at least one
+        $own = @{}
+        foreach ($t in $FanOwnSlots) {
+            $n = ([string]$s[(Get-FanOwnKey $t)]).Trim()
+            if ($n.Length -gt 40 -or $n -eq $cpuCh -or $own.Values -contains $n) { $n = '' }
+            $own[$t] = $n
+        }
+        $names = @($names | Where-Object { $own.Values -notcontains $_ })
         if ($names.Count -eq 0) { $names = @([string]$s.caseFanChannel) }
+        foreach ($t in $FanOwnSlots) { $s[(Get-FanOwnKey $t)] = $(if ($names -contains $own[$t]) { '' } else { $own[$t] }) }
         $s.caseGroup = $names
         $q = ConvertTo-FanNumber $s.quietStopBelow
         if ($null -eq $q) { $q = [double]$def.quietStopBelow }
@@ -813,6 +835,7 @@ $script:fanLogic = {
         if ($null -eq $start) { $start = 35 }
         $hard = 20
         if ($target -eq 'cpu') { $hard = 30 }
+        $hard = [math]::Max($hard, [math]::Ceiling($ctlMin))   # a pump's (FanPumpMin)
         return [int](Get-FanClamp ([math]::Max([math]::Max($hard, $start), $fm)) 0 100)
     }
 
@@ -1366,7 +1389,7 @@ $script:fanLogic = {
             if ($null -eq $st -or $st.Ctls.Count -eq 0 -or $null -eq $st.Tach) { continue }
             $lo = 0
             if ($k -eq 'cpu') { $lo = 20 }
-            elseif ($k -eq 'gpu') { $lo = [int][math]::Ceiling($st.Min) }
+            elseif ($st.Min -gt 0) { $lo = [int][math]::Ceiling($st.Min) }   # card, pump
             $steps = @($lo) + @($FanCalSteps | Where-Object { $_ -gt $lo })
             if ($k -eq 'gpu' -and $lo -gt 0) { $steps = @(0) + $steps }
             $ms = 8000 + 6000 + 3000 * [math]::Max(0, $steps.Count - 2)
@@ -1396,6 +1419,7 @@ $script:fanLogic = {
     function Step-FanCalRun($run, $fanSt, [int]$dtMs) {
         foreach ($k in @($run.Plan.Keys)) {
             $p = $run.Plan[$k]; $st = $fanSt[$k]
+            if ($null -eq $st) { $p.Done = $true }   # its header was taken away meanwhile
             if ($p.Done) { continue }
             if ($p.Started) {
                 $p.Ms += $dtMs
@@ -2155,7 +2179,28 @@ $worker = {
         # guard) so the UI stores the newest one; FloorSeq numbers stall reports.
         $fx = @{ Force = $true; Hold = $false; HoldCool = 0; LastCtl = [long]0; LastFresh = [long]0; TachNew = $false
                  Cal = $null; CalSeq = 0; CalGen = 0; FloorSeq = 0; CaseKey = $caseGrp.Key
-                 Spares = @($allCtls | Where-Object { $_ -ne $ctlCpu -and $caseGrp.Ctls -notcontains $_ }) }
+                 Spares = @() }
+
+        # Headers on their own: one target per fan_own_<n> that names a header
+        # which is neither the CPU fan nor in the case group. A header that is
+        # let go returns to the BIOS. Run again when the settings change.
+        function Sync-OwnTargets {
+            $used = @($ctlCpu) + @($fanSt.case.Ctls)
+            foreach ($t in $FanOwnSlots) {
+                $want = [string]$sync.Settings[(Get-FanOwnKey $t)]
+                $ctl = $null
+                if ($want) { $ctl = $allCtls | Where-Object { $_.Name -eq $want -and $used -notcontains $_ } | Select-Object -First 1 }
+                $cur = $fanSt[$t]
+                if ($cur -and $cur.Ctls[0] -ne $ctl) { Set-FanTargetDefault $cur; $fanSt.Remove($t); $cur = $null }
+                if (-not $ctl) { continue }
+                $used += $ctl
+                if ($cur) { continue }
+                $tach = $allFans | Where-Object { $_.Name -eq $ctl.Name } | Select-Object -First 1
+                $fanSt[$t] = New-FanTarget $t @($ctl) $tach $(if (Test-FanPumpName $ctl.Name) { $FanPumpMin } else { 0 })
+            }
+            $fx.Spares = @($allCtls | Where-Object { $used -notcontains $_ })
+        }
+        Sync-OwnTargets
 
         function Reset-FanControls {
             # LHM's Control setters are change-gated and nothing in its update
@@ -2323,8 +2368,8 @@ $worker = {
                     Set-FanTargetDefault $fanSt.case
                     $fanSt.case = New-FanTarget 'case' $grp.Ctls $grp.Tach 0
                     $fx.CaseKey = $grp.Key
-                    $fx.Spares = @($allCtls | Where-Object { $_ -ne $ctlCpu -and $grp.Ctls -notcontains $_ })
                 }
+                Sync-OwnTargets
                 Set-Mode $sync.Data.ActiveMode
                 # An active Quiet boost stays alive across live tweaks from the
                 # mode panel; it ends if Quiet or the boost itself is gone.
@@ -2388,11 +2433,12 @@ $worker = {
                 # Every board fan header with its live speed and role, for the
                 # case group picker on the Settings page.
                 $caseNames = @($fanSt.case.Ctls | ForEach-Object { [string]$_.Name })
+                $ownNames = @($FanOwnSlots | Where-Object { $fanSt[$_] } | ForEach-Object { [string]$fanSt[$_].Ctls[0].Name })
                 $hdr = @()
                 foreach ($c in $allCtls) {
                     $f = $allFans | Where-Object { $_.Name -eq $c.Name } | Select-Object -First 1
                     $role = 'spare'
-                    if ($ctlCpu -and $c -eq $ctlCpu) { $role = 'cpu' } elseif ($caseNames -contains [string]$c.Name) { $role = 'case' }
+                    if ($ctlCpu -and $c -eq $ctlCpu) { $role = 'cpu' } elseif ($caseNames -contains [string]$c.Name) { $role = 'case' } elseif ($ownNames -contains [string]$c.Name) { $role = 'own' }
                     $hdr += , @{ Name = [string]$c.Name; Rpm = $(if ($f -and $null -ne $f.Value) { [int]$f.Value } else { $null }); Role = $role }
                 }
                 $d.FanHeaders = $hdr
@@ -4786,7 +4832,23 @@ function Read-UiXaml([string]$name) {
     $soft = '#24' + $script:acc.Light2.Substring(1)
     $x = $x.Replace('__LOGO__', $logo).Replace('__ACCENTLIGHT__', $script:acc.Light3).Replace('__ACCENTSOFT__', $soft)
     $x = $x.Replace('__ACCENTBASE__', $script:acc.Base).Replace('__ACCENT__', $script:acc.Light2)
-    [System.Windows.Markup.XamlReader]::Parse($x)
+    [System.Windows.Markup.XamlReader]::Parse((Copy-OwnFanRows $x))
+}
+# The rows of the headers on their own are copies of the case fans' ones:
+# every block between own-rows markers is repeated once per slot, hidden,
+# with Case in its element names replaced by H1..H6.
+function Copy-OwnFanRows([string]$x) {
+    return [regex]::Replace($x, '(?s)<!-- own-rows -->(.*?)<!-- /own-rows -->', [System.Text.RegularExpressions.MatchEvaluator]{
+        param($m)
+        $src = $m.Groups[1].Value; $out = $src
+        foreach ($t in $script:FanOwnSlots) {
+            $n = $t.ToUpperInvariant()
+            $c = $src -replace '((?:x:Name|GroupName)="F\w*?)Case', ('${1}' + $n) -replace ' IsChecked="True"', '' -replace 'Tag="case"', "Tag=`"$t`""
+            $c = $c -replace 'Text="Case fans"', 'Text=""' -replace 'Content="Case fans"', 'Content=""'
+            $out += ([regex]'x:Name="').Replace($c, 'Visibility="Collapsed" x:Name="', 1)
+        }
+        $out
+    })
 }
 
 # Theme first, at Application level, so the main window's StaticResource
@@ -5632,8 +5694,21 @@ $script:gFanExtra = @{
 }
 $script:gFanUi = @{ cpu = 'Cpu'; case = 'Case'; gpu = 'Gpu' }
 $script:gFanTargetName = @{ cpu = 'CPU fan'; case = 'Case fans'; gpu = 'Graphics card' }
+foreach ($t in $script:FanOwnSlots) { $script:gFanUi[$t] = $t.ToUpperInvariant(); $script:gFanTargetName[$t] = $t }
 $script:gFansMode = $null
 $script:gFansLoading = $false
+# Rows, curve button and names of the headers on their own
+function Update-GOwnRows {
+    foreach ($t in $script:FanOwnSlots) {
+        $nm = [string]$script:settings[(Get-FanOwnKey $t)]; $n = $script:gFanUi[$t]
+        $vis = $(if ($nm) { 'Visible' } else { 'Collapsed' })
+        $script:gFanTargetName[$t] = $(if ($nm) { $nm } else { $t })
+        foreach ($p in 'FRow', 'FZRow', 'FCalRow', 'FCv') { (G "$p$n").Visibility = $vis }
+        foreach ($p in 'FN', 'FZN', 'FCalN') { (G "$p$n").Text = $nm }
+        (G "FCv$n").Content = $nm
+        if (-not $nm -and $script:gCurveTarget -eq $t) { $script:gCurveTarget = 'case' }
+    }
+}
 $script:gCurveTarget = 'case'
 
 # The unit a target runs on in a mode (curve mode has its own keys).
@@ -5760,6 +5835,7 @@ function Update-GFanRow([string]$t) {
 }
 function Update-GlassFans([string]$mode) {
     $script:gFansMode = $mode
+    Update-GOwnRows
     $name = $(switch ($mode) { 'quiet' { 'Quiet' } 'normal' { 'Normal' } 'performance' { 'Performance' } 'curve' { 'Curve' } default { 'Auto' } })
     (G 'FansSection').Text = "$name mode"
     $isAuto = ($mode -eq 'auto'); $isCurve = ($mode -eq 'curve')
@@ -5816,7 +5892,7 @@ function Update-GFanLive {
     }
     Update-GFanCal
 }
-foreach ($t in @('Cpu', 'Case', 'Gpu')) {
+foreach ($t in @($script:FanTargets | ForEach-Object { $script:gFanUi[$_] })) {
     foreach ($u in @('Auto', 'Pct', 'Rpm')) {
         (G "FU$t$u").Add_Click({ param($s, $e)
             if ($script:gFansLoading -or -not $script:gFansMode) { return }
@@ -6032,16 +6108,17 @@ function Update-GCurveHead {
     $t = $script:gCurveTarget; $u = Get-GCurveUnit
     $was = $script:gFansLoading; $script:gFansLoading = $true
     try {
-        (G 'FCvCpu').IsChecked = ($t -eq 'cpu'); (G 'FCvCase').IsChecked = ($t -eq 'case'); (G 'FCvGpu').IsChecked = ($t -eq 'gpu')
+        foreach ($o in $script:FanTargets) { (G "FCv$($script:gFanUi[$o])").IsChecked = ($t -eq $o) }
         (G 'FCuAuto').IsChecked = ($u -eq 'auto'); (G 'FCuPct').IsChecked = ($u -eq 'pct'); (G 'FCuRpm').IsChecked = ($u -eq 'rpm')
     } finally { $script:gFansLoading = $was }
-    (G 'CurveTitle').Text = $(switch ($t) { 'cpu' { 'CPU fan curve' } 'gpu' { 'Graphics card curve' } default { 'Case fan curve' } })
+    (G 'CurveTitle').Text = $(switch ($t) { 'cpu' { 'CPU fan curve' } 'gpu' { 'Graphics card curve' } 'case' { 'Case fan curve' } default { '{0} curve' -f $script:gFanTargetName[$t] } })
     if ($u -eq 'auto') { (G 'CurveHint').Text = 'Vento runs this fan on its own curve. Pick % or RPM to draw yours.' }
     else {
         (G 'CurveHint').Text = $(switch ($t) {
             'cpu' { 'Drag a point up or down. The CPU fan follows the CPU temperature.' }
             'gpu' { 'Drag a point up or down. The card''s fans follow the GPU temperature.' }
-            default { 'Drag a point up or down. Case fans follow the hotter of CPU and GPU.' } })
+            'case' { 'Drag a point up or down. Case fans follow the hotter of CPU and GPU.' }
+            default { 'Drag a point up or down. This fan follows the hotter of CPU and GPU.' } })
     }
     (G 'CurveReset').Visibility = $(if ($u -eq 'auto') { 'Collapsed' } else { 'Visible' })
 }
@@ -6143,7 +6220,7 @@ $script:gCurveCanvas.Add_MouseMove({
 })
 $script:gCurveCanvas.Add_MouseLeftButtonUp({ $script:gCurveDrag = $null; $script:gCurveCanvas.ReleaseMouseCapture(); Show-GlassCurve })
 $script:gCurveCanvas.Add_SizeChanged({ if ((G 'CurvePanel').IsVisible) { Show-GlassCurve } })
-foreach ($n in 'FCvCpu', 'FCvCase', 'FCvGpu') {
+foreach ($n in @($script:FanTargets | ForEach-Object { "FCv$($script:gFanUi[$_])" })) {
     (G $n).Add_Click({ param($s, $e)
         if ($script:gFansLoading) { return }
         $script:gCurveTarget = [string]$s.Tag
@@ -6169,31 +6246,58 @@ function Get-GCurveResetKeys([string]$t) {
     Update-GCurveHead; Show-GlassCurve
 })
 
-# --- Settings: case fan group, one switch per motherboard header ---
-# The CPU fan header is never listed; the last member can't be switched off.
+# --- Settings: what each motherboard header does ---
+# Case group, on its own (a fan_own_<n> slot) or left to the BIOS. The CPU
+# fan header is never listed; the case group keeps at least one member.
 function Get-GCaseHeaders {
     $h = $null; if ($sync.Data) { $h = $sync.Data.FanHeaders }
     return , @(@($h) | Where-Object { $_ -and [string]$_.Role -ne 'cpu' -and [string]$_.Name -ne [string]$script:settings.cpuFanChannel })
 }
-function Get-GCaseGroupNext($group, [string]$name, [bool]$on) {
-    $g = @(@($group) | Where-Object { $_ } | ForEach-Object { [string]$_ })
-    if ($on) { if ($g -notcontains $name) { $g += $name } }
-    else { $g = @($g | Where-Object { $_ -ne $name }) }
-    if ($g.Count -eq 0) { return , @(@($group) | ForEach-Object { [string]$_ }) }
-    return , $g
+function Get-GHeaderRole($s, [string]$name) {
+    foreach ($t in $script:FanOwnSlots) { if ([string]$s[(Get-FanOwnKey $t)] -eq $name) { return 'own' } }
+    if (@($s.caseGroup) -contains $name) { return 'case' }
+    return 'bios'
+}
+# The settings a role change writes, or $null when it can't be done (last
+# member of the case group, no free slot). A slot that changes hands loses
+# its calibration: it was another fan's.
+function Get-GHeaderChange($s, [string]$name, [string]$role) {
+    if ((Get-GHeaderRole $s $name) -eq $role) { return $null }
+    $o = @{}
+    $g = @(@($s.caseGroup) | Where-Object { $_ -and [string]$_ -ne $name } | ForEach-Object { [string]$_ })
+    if ($role -eq 'case') { $g += $name }
+    if ($g.Count -eq 0) { return $null }
+    $slot = $null
+    foreach ($t in $script:FanOwnSlots) {
+        $n = [string]$s[(Get-FanOwnKey $t)]
+        if ($n -eq $name) { $o[(Get-FanOwnKey $t)] = '' }
+        elseif (-not $n -and -not $slot) { $slot = $t }
+    }
+    if ($role -eq 'own') {
+        if (-not $slot) { return $null }
+        $o[(Get-FanOwnKey $slot)] = $name
+        $o[(Get-FanZeroKey $slot)] = 0
+        $cal = @{}
+        if ($s.fanCal -is [hashtable]) { foreach ($k in $s.fanCal.Keys) { if ($k -ne $slot) { $cal[$k] = $s.fanCal[$k] } } }
+        $o.fanCal = $cal
+    }
+    $o.caseGroup = $g
+    return $o
+}
+function Get-GCaseKey($hs) {
+    return (@($hs | ForEach-Object { [string]$_.Name }) -join '|') + '#' + (@($script:settings.caseGroup) -join '|') + '#' + (@($script:FanOwnSlots | ForEach-Object { [string]$script:settings[(Get-FanOwnKey $_)] }) -join '|')
 }
 $script:gCaseKey = $null
 function Show-GCaseGroup {
     $rows = G 'CaseGroupRows'
     $hs = Get-GCaseHeaders
-    $script:gCaseKey = (@($hs | ForEach-Object { [string]$_.Name }) -join '|') + '#' + (@($script:settings.caseGroup) -join '|')
+    $script:gCaseKey = Get-GCaseKey $hs
     $rows.Children.Clear(); $script:gCaseRpm = @{}
     if ($hs.Count -eq 0) {
         $t = New-Object System.Windows.Controls.TextBlock; $t.Text = 'Fan headers show up here once Vento reads the motherboard.'
         $t.Style = $script:app.FindResource('Caption'); $t.Margin = '0,6,0,10'
         [void]$rows.Children.Add($t); return
     }
-    $group = @($script:settings.caseGroup)
     for ($i = 0; $i -lt $hs.Count; $i++) {
         $hd = $hs[$i]; $nm = [string]$hd.Name
         $g = New-Object System.Windows.Controls.Grid; $g.MinHeight = 52
@@ -6206,14 +6310,22 @@ function Show-GCaseGroup {
         $r = New-Object System.Windows.Controls.TextBlock; $r.Style = $script:app.FindResource('Caption')
         $r.Text = $(if ($null -ne $hd.Rpm) { '{0} RPM' -f [int]$hd.Rpm } else { 'No speed reading' })
         [void]$sp.Children.Add($r); $script:gCaseRpm[$nm] = $r
-        $cb = New-Object System.Windows.Controls.CheckBox; $cb.Style = $script:app.FindResource('ToggleSwitch'); $cb.VerticalAlignment = 'Center'
+        $cb = New-Object System.Windows.Controls.Border; $cb.Style = $script:app.FindResource('SegHost'); $cb.VerticalAlignment = 'Center'
         [System.Windows.Controls.Grid]::SetColumn($cb, 1)
-        $cb.IsChecked = ($group -contains $nm); $cb.Tag = $nm
-        $cb.Add_Click({ param($s, $e)
-            $next = Get-GCaseGroupNext $script:settings.caseGroup ([string]$s.Tag) ([bool]$s.IsChecked)
-            Set-GSetting 'caseGroup' $next
-            Show-GCaseGroup
-        })
+        $seg = New-Object System.Windows.Controls.StackPanel; $seg.Orientation = 'Horizontal'; $cb.Child = $seg
+        $role = Get-GHeaderRole $script:settings $nm
+        foreach ($o in @(@('case', 'Case group'), @('own', 'Own'), @('bios', 'BIOS'))) {
+            $rb = New-Object System.Windows.Controls.RadioButton; $rb.Style = $script:app.FindResource('SegItem')
+            $rb.GroupName = "FHdr$i"; $rb.Content = $o[1]; $rb.IsChecked = ($role -eq $o[0]); $rb.Tag = @($nm, $o[0])
+            $rb.IsEnabled = ($role -eq $o[0] -or $null -ne (Get-GHeaderChange $script:settings $nm $o[0]))
+            $rb.Add_Click({ param($s, $e)
+                $ch = Get-GHeaderChange $script:settings ([string]$s.Tag[0]) ([string]$s.Tag[1])
+                if ($null -eq $ch) { return }
+                foreach ($k in $ch.Keys) { Set-GSetting $k $ch[$k] }
+                Show-GCaseGroup
+            })
+            [void]$seg.Children.Add($rb)
+        }
         [void]$g.Children.Add($sp); [void]$g.Children.Add($cb)
         [void]$rows.Children.Add($g)
         if ($i -lt $hs.Count - 1) { $dv = New-Object System.Windows.Controls.Border; $dv.Height = 1; $dv.Background = $script:app.FindResource('DividerBrush'); [void]$rows.Children.Add($dv) }
@@ -6222,7 +6334,7 @@ function Show-GCaseGroup {
 # live speeds; the list is rebuilt only when the headers or the group change
 function Update-GCaseGroupLive {
     $hs = Get-GCaseHeaders
-    $key = (@($hs | ForEach-Object { [string]$_.Name }) -join '|') + '#' + (@($script:settings.caseGroup) -join '|')
+    $key = Get-GCaseKey $hs
     if ($key -ne $script:gCaseKey) { Show-GCaseGroup; return }
     foreach ($hd in $hs) {
         $r = $script:gCaseRpm[[string]$hd.Name]
@@ -13273,6 +13385,12 @@ function Get-VentoApiState {
         if ($fd -is [hashtable]) { $f = $fd[$k] }
         if ($null -eq $f) { $fans[$k] = [ordered]@{ rpm = $null; duty = $null; unit = 'hardware'; target = $null }; continue }
         $fans[$k] = [ordered]@{ rpm = $f.Rpm; duty = $f.Duty; unit = [string]$f.Unit; target = $f.Target }
+    }
+    # headers on their own: h1..h6, same fields plus the header's name
+    foreach ($k in $script:FanOwnSlots) {
+        $f = $null
+        if ($fd -is [hashtable]) { $f = $fd[$k] }
+        if ($f) { $fans[$k] = [ordered]@{ rpm = $f.Rpm; duty = $f.Duty; unit = [string]$f.Unit; target = $f.Target; name = [string]$script:settings[(Get-FanOwnKey $k)] } }
     }
     $devices = @(Get-DevSorted | ForEach-Object { [ordered]@{ name = [string]$_.Name; battery = $_.Battery; apple = [bool]$_.Apple } })
     $profiles = @(Get-VentoProfiles | ForEach-Object { [ordered]@{ name = [string]$_.Name; color = [string]$_.Color; fan = [string]$_.Fan; display = [string]$_.Display } })
