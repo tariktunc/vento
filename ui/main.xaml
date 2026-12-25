@@ -1719,6 +1719,19 @@
                   <StackPanel x:Name="CaseGroupRows"/>
                 </StackPanel>
               </Border>
+              <Border x:Name="AmdFanRow" Style="{StaticResource SettingsCard}" Visibility="Collapsed">
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <Border Style="{StaticResource IconTile}">
+                    <Path Data="{StaticResource FanGeometry}" Style="{StaticResource FluentIcon}" Fill="{StaticResource TextPrimaryBrush}"/>
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="16,0" VerticalAlignment="Center">
+                    <TextBlock Text="Control the AMD card's fan" Style="{StaticResource Body}"/>
+                    <TextBlock x:Name="AmdFanText" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                  <CheckBox x:Name="AmdFanOn" Grid.Column="2" Style="{StaticResource ToggleSwitch}"/>
+                </Grid>
+              </Border>
               <TextBlock Text="Startup" Style="{StaticResource BodyStrong}" Margin="0,20,0,8"/>
               <Border Style="{StaticResource SettingsCard}">
                 <Grid>

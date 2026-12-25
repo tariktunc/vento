@@ -1044,7 +1044,7 @@ $script:fanLogic = {
                   Limited = $false; MaxRpm = $null; RpmInit = $true
                   QT = $null; QV = $null; QClock = 0.0; QSince = 1e9; StallMs = 0; TachSeen = $false; Raised = $null
                   TachW = @(); TachF = $null; TachOk = $null; TachSkip = 0
-                  LoopW = @(); LoopD = @(); Settled = $null; TrimOut = 0; FloorMs = 0; MinRpm = $null; LostMs = 0 }
+                  LoopW = @(); LoopD = @(); Settled = $null; TrimOut = 0; FloorMs = 0; MinRpm = $null; LostMs = 0; ObeyMs = 0 }
     }
     function Get-FanTachRaw($st) {
         if ($null -ne $st.Tach -and $null -ne $st.Tach.Value) {
@@ -1103,6 +1103,17 @@ $script:fanLogic = {
     function Get-FanHwDuty($st) {
         if ($st.Ctls.Count -gt 0 -and $null -ne $st.Ctls[0].Value) { return [double]$st.Ctls[0].Value }
         return $null
+    }
+    # Does the hardware follow what was written? LHM's AMD call reports no
+    # failure, and newer Radeon cards ignore it: $true once the level has
+    # read more than 10 points off (or not at all) for FanObeyMs.
+    $FanObeyMs = 10000
+    function Step-FanObey($st, [int]$freshMs) {
+        if ($st.Mode -ne 'soft' -or $freshMs -le 0) { return $false }
+        $h = Get-FanHwDuty $st
+        if ($null -ne $h -and [math]::Abs($h - $st.Written) -le 10) { $st.ObeyMs = 0; return $false }
+        $st.ObeyMs += $freshMs
+        return ($st.ObeyMs -ge $FanObeyMs)
     }
     function Set-FanTargetDuty($st, [int]$v) {
         if ($st.Ctls.Count -eq 0) { return }
@@ -1533,6 +1544,7 @@ function Get-DefaultSettings {
         normalCase       = 50
         perfCase         = 100
         perfCpu          = 100         # CPU fan % in Performance mode
+        amdFanControl    = $false      # drive an AMD card's fan too (older cards; newer ones ignore it)
         boostEnabled     = $true       # Quiet mode: temporarily raise fans when hot
         boostHigh        = 75          # boost above this temp (deg C)
         boostLow         = 65          # drop back to Quiet below this temp
@@ -1707,6 +1719,7 @@ function Import-Settings {
         $s.startMinimized   = [bool]$s.startMinimized
         $s.closeToTray      = [bool]$s.closeToTray
         $s.boostEnabled     = [bool]$s.boostEnabled
+        $s.amdFanControl    = [bool]$s.amdFanControl
         $s.updateIntervalMs = [int](Limit $s.updateIntervalMs 1000 10000)
         $s.quietCase        = [int](Limit $s.quietCase  20 100)
         $s.normalCase       = [int](Limit $s.normalCase 20 100)
@@ -2001,19 +2014,45 @@ $worker = {
 
         $mb  = $pc.Hardware | Where-Object { $_.HardwareType.ToString() -eq 'Motherboard' } | Select-Object -First 1
         $sio = $null
-        if ($mb) { $sio = $mb.SubHardware | Select-Object -First 1; $sync.Data.MbName = $mb.Name }
+        # Boards can carry a second fan chip (many Gigabyte and MSI ones do).
+        # $sio is the main one: the first with fan controls. It decides the
+        # default CPU and case header; the headers of the others can be picked.
+        $chips = @()
+        if ($mb) {
+            $sync.Data.MbName = $mb.Name
+            $chips = @($mb.SubHardware)
+            $sio = $chips | Where-Object { @($_.Sensors | Where-Object { $_.SensorType.ToString() -eq 'Control' }).Count -gt 0 } | Select-Object -First 1
+            if (-not $sio) { $sio = $chips | Select-Object -First 1 }
+            $chips = @($sio) + @($chips | Where-Object { $_ -ne $sio -and @($_.Sensors | Where-Object { @('Fan', 'Control') -contains $_.SensorType.ToString() }).Count -gt 0 })
+            $chips = @($chips | Where-Object { $_ })
+        }
 
         $fanCpu = $null; $fanCase = $null; $ctlCpu = $null; $ctlCase = $null
         $allFans = @(); $allCtls = @()
         if ($sio) {
             $allFans = @($sio.Sensors | Where-Object { $_.SensorType.ToString() -eq 'Fan' }     | Sort-Object Name)
             $allCtls = @($sio.Sensors | Where-Object { $_.SensorType.ToString() -eq 'Control' } | Sort-Object Name)
-            $pick = Select-FanHeaders @($allCtls | ForEach-Object { $_.Name }) $cpuChan $caseChan
+            $mainCtls = @($allCtls | ForEach-Object { [string]$_.Name }); $mainFans = @($allFans | ForEach-Object { [string]$_.Name })
+            # Headers are told apart by name: one that an earlier chip already
+            # has gets the chip's number, 'Fan #1 (2)'.
+            for ($ci = 1; $ci -lt $chips.Count; $ci++) {
+                $taken = @(@($allFans) + @($allCtls) | ForEach-Object { [string]$_.Name })
+                $more = @($chips[$ci].Sensors | Where-Object { @('Fan', 'Control') -contains $_.SensorType.ToString() } | Sort-Object Name)
+                foreach ($q in $more) { if ($taken -contains [string]$q.Name) { $q.Name = '{0} ({1})' -f $q.Name, ($ci + 1) } }
+                $allFans += @($more | Where-Object { $_.SensorType.ToString() -eq 'Fan' })
+                $allCtls += @($more | Where-Object { $_.SensorType.ToString() -eq 'Control' })
+            }
+            # a header named in the settings may sit on any chip
+            $asked = @($cpuChan, $caseChan)
+            $mainCtls += @($allCtls | ForEach-Object { [string]$_.Name } | Where-Object { $asked -contains $_ -and $mainCtls -notcontains $_ })
+            $pick = Select-FanHeaders $mainCtls $cpuChan $caseChan
             $ctlCpu  = $allCtls | Where-Object { $pick.Cpu -and $_.Name -eq $pick.Cpu }   | Select-Object -First 1
             $ctlCase = $allCtls | Where-Object { $pick.Case -and $_.Name -eq $pick.Case } | Select-Object -First 1
             # Each role's speed comes from the tach with its header's name; a
             # board without controllable headers still shows its fans.
-            $pickF = Select-FanHeaders @($allFans | ForEach-Object { $_.Name }) $(if ($ctlCpu) { $ctlCpu.Name } else { $cpuChan }) $(if ($ctlCase) { $ctlCase.Name } else { $caseChan })
+            $asked = @($asked) + @($pick.Cpu, $pick.Case)
+            $mainFans += @($allFans | ForEach-Object { [string]$_.Name } | Where-Object { $asked -contains $_ -and $mainFans -notcontains $_ })
+            $pickF = Select-FanHeaders $mainFans $(if ($ctlCpu) { $ctlCpu.Name } else { $cpuChan }) $(if ($ctlCase) { $ctlCase.Name } else { $caseChan })
             $fanCpu  = $allFans | Where-Object { $pickF.Cpu -and $_.Name -eq $pickF.Cpu }   | Select-Object -First 1
             $fanCase = $allFans | Where-Object { $pickF.Case -and $_.Name -eq $pickF.Case } | Select-Object -First 1
         }
@@ -2094,9 +2133,12 @@ $worker = {
         # NVIDIA cards expose their coolers as LHM Control sensors ('GPU Fan',
         # or 'GPU Fan 1' / 'GPU Fan 2' with several controllers; NvAPI
         # SetCoolerLevels / ClientFanCoolersSetControl underneath). All of
-        # them get the GPU duty. Other cards stay read-only.
+        # them get the GPU duty. AMD cards have one 'GPU Fan' control, used
+        # only with amdFanControl on (Sync-GpuTarget): it is an old driver
+        # call that newer cards ignore. Intel cards have none.
         $gpuCtls = @(); $gpuMin = 0.0
-        if ($gpuHw -and $gpuHw.HardwareType.ToString() -eq 'GpuNvidia') {
+        $gpuAmd = [bool]($gpuHw -and $gpuHw.HardwareType.ToString() -eq 'GpuAmd')
+        if ($gpuHw -and ($gpuAmd -or $gpuHw.HardwareType.ToString() -eq 'GpuNvidia')) {
             $gpuCtls = @($gpuHw.Sensors | Where-Object { $_.SensorType.ToString() -eq 'Control' -and $null -ne $_.Control } | Sort-Object Name)
         }
         foreach ($c in $gpuCtls) {
@@ -2104,12 +2146,17 @@ $worker = {
             # Startup: hand the card back to its own control before anything
             # else - a manual level outlives a process that ended without its
             # finally block. LHM starts each control as Undefined, so this is
-            # a real mode change and reaches the card.
+            # a real mode change and reaches the card. An AMD card is left
+            # untouched until the user turns its control on.
+            if ($gpuAmd -and -not $sync.Settings.amdFanControl) { continue }
             try { $c.Control.SetDefault() }
             catch { $sync.TickError = 'GPU fan reset at startup failed: ' + $_.Exception.Message }
         }
         $controls = @($controls) + $gpuCtls
-        $sync.Data.GpuFanControl = ($gpuCtls.Count -gt 0)
+        $sync.Data.GpuFanControl = ($gpuCtls.Count -gt 0 -and (-not $gpuAmd -or [bool]$sync.Settings.amdFanControl))
+        $sync.Data.GpuAmdControl = ($gpuAmd -and $gpuCtls.Count -gt 0)
+        $sync.Data.GpuFanRefused = $false
+        $sync.Data.GpuAmdUsed = ($gpuAmd -and $sync.Data.GpuFanControl)
         $gpuLoad = $null
         if ($gpuHw) {
             $gpuLoad = $gpuHw.Sensors | Where-Object { $_.SensorType.ToString() -eq 'Load' -and $_.Name -eq 'GPU Core' } | Select-Object -First 1
@@ -2171,7 +2218,7 @@ $worker = {
         $fanSt = @{
             cpu  = (New-FanTarget 'cpu' @($ctlCpu) $fanCpu 0)
             case = (New-FanTarget 'case' $caseGrp.Ctls $caseGrp.Tach 0)
-            gpu  = (New-FanTarget 'gpu' $gpuCtls $(if ($gpuFans.Count -ge 1) { $gpuFans[0] } else { $null }) $gpuMin)
+            gpu  = (New-FanTarget 'gpu' $(if ($sync.Data.GpuFanControl) { $gpuCtls } else { @() }) $(if ($gpuFans.Count -ge 1) { $gpuFans[0] } else { $null }) $gpuMin)
         }
         # Force = run a control pass now; Hold = the temperature guard handed
         # every fan to the hardware; Cal = calibration run in progress.
@@ -2201,6 +2248,21 @@ $worker = {
             $fx.Spares = @($allCtls | Where-Object { $used -notcontains $_ })
         }
         Sync-OwnTargets
+
+        # AMD: the card's control joins or leaves with the setting; once it
+        # ignored a speed it stays out until the setting is turned off and on.
+        function Sync-GpuTarget {
+            if (-not $gpuAmd -or $gpuCtls.Count -eq 0) { return }
+            $on = [bool]$sync.Settings.amdFanControl
+            if (-not $on) { $sync.Data.GpuFanRefused = $false }
+            $use = ($on -and -not $sync.Data.GpuFanRefused)
+            if ($use -eq ($fanSt.gpu.Ctls.Count -gt 0)) { return }
+            if (-not $use) { Set-FanTargetDefault $fanSt.gpu }
+            $fanSt.gpu = New-FanTarget 'gpu' $(if ($use) { $gpuCtls } else { @() }) $(if ($gpuFans.Count -ge 1) { $gpuFans[0] } else { $null }) $gpuMin
+            $sync.Data.GpuFanControl = $use
+            if ($use) { $sync.Data.GpuAmdUsed = $true }
+        }
+        Sync-GpuTarget
 
         function Reset-FanControls {
             # LHM's Control setters are change-gated and nothing in its update
@@ -2370,6 +2432,7 @@ $worker = {
                     $fx.CaseKey = $grp.Key
                 }
                 Sync-OwnTargets
+                Sync-GpuTarget
                 Set-Mode $sync.Data.ActiveMode
                 # An active Quiet boost stays alive across live tweaks from the
                 # mode panel; it ends if Quiet or the boost itself is gone.
@@ -2404,7 +2467,7 @@ $worker = {
                 # an SMBus clash with another tool can make one Update() throw,
                 # and that must degrade just that card for a tick, not take the
                 # whole app down (the outer catch used to exit on it).
-                if ($sio)   { try { $sio.Update() }   catch { } }
+                foreach ($chip in $chips) { try { $chip.Update() } catch { } }
                 if ($cpuHw) { try { $cpuHw.Update() } catch { } }
                 if ($gpuHw) { try { $gpuHw.Update() } catch { } }
                 if ($memHw) { try { $memHw.Update() } catch { } }
@@ -2603,8 +2666,8 @@ $worker = {
                 $freshMs = 0
                 if ($needTach -and ($nowMs - $fx.LastFresh) -ge 900) {
                     if (-not $updated) {
-                        if ($sio) {
-                            try { $sio.Update() } catch { $sync.TickError = 'fan chip read failed: ' + $_.Exception.Message }
+                        foreach ($chip in $chips) {
+                            try { $chip.Update() } catch { $sync.TickError = 'fan chip read failed: ' + $_.Exception.Message }
                         }
                         if ($gpuHw -and $fanSt.gpu.Ctls.Count -gt 0) {
                             try { $gpuHw.Update() } catch { $sync.TickError = 'GPU fan read failed: ' + $_.Exception.Message }
@@ -2653,6 +2716,10 @@ $worker = {
                             $fx.CalGen++; $fx.FloorSeq++
                             $d.FloorRaise = @{ Seq = $fx.FloorSeq; Raised = $raised; Cal = $s.fanCal; Gen = $fx.CalGen }
                         }
+                        if ($gpuAmd -and (Step-FanObey $fanSt.gpu $freshMs)) {
+                            $d.GpuFanRefused = $true
+                            Sync-GpuTarget
+                        }
                         $snap = Get-FanSnapshot $fanSt
                         $d.Fans = $snap
                         $d.FanFault = (@($snap.Values | Where-Object { $_.Fault }).Count -gt 0)
@@ -2681,7 +2748,11 @@ $worker = {
         $sync.Status = 'error'
     }
     finally {
-        foreach ($c in $controls) { try { $c.Control.SetDefault() } catch { } }
+        # an AMD card Vento never drove is not written to on the way out either
+        foreach ($c in $controls) {
+            if ($gpuAmd -and -not $sync.Data.GpuAmdUsed -and $gpuCtls -contains $c) { continue }
+            try { $c.Control.SetDefault() } catch { }
+        }
         if ($pc) { try { $pc.Close() } catch { } }
         $sync.Stopped = $true
     }
@@ -6287,8 +6358,20 @@ function Get-GHeaderChange($s, [string]$name, [string]$role) {
 function Get-GCaseKey($hs) {
     return (@($hs | ForEach-Object { [string]$_.Name }) -join '|') + '#' + (@($script:settings.caseGroup) -join '|') + '#' + (@($script:FanOwnSlots | ForEach-Object { [string]$script:settings[(Get-FanOwnKey $_)] }) -join '|')
 }
+# AMD card: its fan control is opt-in; the row shows only for such a card
+function Update-GAmdFan {
+    $d = $sync.Data
+    $has = [bool]($d -and $d.GpuAmdControl)
+    (G 'AmdFanRow').Visibility = $(if ($has) { 'Visible' } else { 'Collapsed' })
+    if (-not $has) { return }
+    (G 'AmdFanOn').IsChecked = [bool]$script:settings.amdFanControl
+    $t = $(if ($script:settings.amdFanControl -and $d.GpuFanRefused) { 'This card ignores fan speeds from Vento, so it keeps its own control' } else { 'Experimental. Works on older Radeon cards; Vento hands the fan back if the card does not follow' })
+    if ((G 'AmdFanText').Text -ne $t) { (G 'AmdFanText').Text = $t }
+}
+(G 'AmdFanOn').Add_Click({ Set-GSetting 'amdFanControl' ([bool](G 'AmdFanOn').IsChecked); Update-GAmdFan })
 $script:gCaseKey = $null
 function Show-GCaseGroup {
+    Update-GAmdFan
     $rows = G 'CaseGroupRows'
     $hs = Get-GCaseHeaders
     $script:gCaseKey = Get-GCaseKey $hs
@@ -6333,6 +6416,7 @@ function Show-GCaseGroup {
 }
 # live speeds; the list is rebuilt only when the headers or the group change
 function Update-GCaseGroupLive {
+    Update-GAmdFan
     $hs = Get-GCaseHeaders
     $key = Get-GCaseKey $hs
     if ($key -ne $script:gCaseKey) { Show-GCaseGroup; return }
