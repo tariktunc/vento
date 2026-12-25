@@ -669,6 +669,33 @@
                 </StackPanel>
               </Border>
 
+              <!-- Zero RPM: rest temperature per fan, the far left is Off -->
+              <TextBlock Text="Zero RPM" Style="{StaticResource BodyStrong}" Margin="0,20,0,8"/>
+              <Border x:Name="FZRowCase" Style="{StaticResource SettingsCard}">
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="56"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
+                  <Border Style="{StaticResource IconTile}"><TextBlock Text="&#xE769;" Style="{StaticResource Glyph}" HorizontalAlignment="Center"/></Border>
+                  <StackPanel Grid.Column="1" Margin="16,0" VerticalAlignment="Center">
+                    <TextBlock Text="Case fans" Style="{StaticResource Body}"/>
+                    <TextBlock x:Name="FZCCase" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                  <TextBlock Grid.Column="2" x:Name="FZVCase" Text="Off" Style="{StaticResource Body}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                  <Slider Grid.Column="3" x:Name="FZSCase" Style="{StaticResource FluentSlider}" Minimum="29" Maximum="60" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center"/>
+                </Grid>
+              </Border>
+              <Border x:Name="FZRowGpu" Style="{StaticResource SettingsCard}">
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="56"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
+                  <Border Style="{StaticResource IconTile}"><TextBlock Text="&#xE769;" Style="{StaticResource Glyph}" HorizontalAlignment="Center"/></Border>
+                  <StackPanel Grid.Column="1" Margin="16,0" VerticalAlignment="Center">
+                    <TextBlock Text="Graphics card" Style="{StaticResource Body}"/>
+                    <TextBlock x:Name="FZCGpu" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                  <TextBlock Grid.Column="2" x:Name="FZVGpu" Text="Off" Style="{StaticResource Body}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                  <Slider Grid.Column="3" x:Name="FZSGpu" Style="{StaticResource FluentSlider}" Minimum="29" Maximum="60" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center"/>
+                </Grid>
+              </Border>
+
               <!-- Calibration: measures where each fan starts and how fast it can go -->
               <TextBlock Text="Calibration" Style="{StaticResource BodyStrong}" Margin="0,20,0,8"/>
               <Border x:Name="FCalCard" Style="{StaticResource SettingsCard}">

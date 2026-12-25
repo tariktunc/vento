@@ -38,6 +38,8 @@ stream — so FPS works on any GPU without a vendor SDK.
   Vento holds. AMD and Intel cards keep their own fan control; Vento shows their speed.
 - **Fan calibration** — a one-minute run finds the lowest speed each fan can hold and its
   top speed, so slow settings don't stall it.
+- **Zero RPM** — case fans and graphics card that can stand still may stop below a temperature
+  you pick, on Auto and on curves. Calibration finds out which ones can.
 - **Cooling boost (Quiet mode)** — when CPU or GPU passes a threshold (default 75 °C) the
   case fans ramp up, then drop back to Quiet once temps fall below the resume threshold
   (default 65 °C). Hysteresis prevents oscillation.
@@ -157,7 +159,7 @@ name (e.g. `"Temperature #3"`) to override.
 ## Safety notes
 
 - The CPU fan never stops and is never driven below 30 %. Case fans only stop in Quiet,
-  set to Auto, while the PC is cool. Until you calibrate, motherboard fans stay at 35 % or more.
+  set to Auto, while the PC is cool, or where you turn Zero RPM on. Until you calibrate, motherboard fans stay at 35 % or more.
 - On exit all fan channels are handed back to the BIOS and the graphics card, and after the
   PC wakes from sleep the active mode is re-applied. If Vento is ended from Task Manager the
   fans keep their last speed: restart the PC to give them back to the BIOS.

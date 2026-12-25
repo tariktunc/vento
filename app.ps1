@@ -546,8 +546,10 @@ $script:settingsPath = Join-Path $script:AppRoot 'settings.json'
 #   auto - Vento's built-in smart curve for that fan
 #   pct  - a fixed duty %
 #   rpm  - a target speed, held by a closed loop on the fan's tach
-# Auto mode runs every fan on the smart curves. Fans stop only in Quiet
-# (case + GPU, while cool); the CPU fan never stops.
+# Auto mode runs every fan on the smart curves. Fans stop only while cool:
+# the case group on Auto in Quiet, and the case group or the card wherever
+# they follow a temperature once Zero RPM (fan_zero_<target>) is on. The
+# CPU fan never stops.
 # Everything in this block is free of UI and of the sensor library: the
 # settings code and the UI use it from here, the worker runspace re-creates
 # it from $sync.FanLogic, and the test harness cuts it out between the
@@ -585,6 +587,12 @@ $script:fanLogic = {
     # A fan that follows a temperature goes back to the hardware after this
     # long without a reading.
     $FanLostMs = 10000
+
+    # Zero RPM: which targets may rest, and the range of the rest temperature.
+    $FanZeroTargets = @('case', 'gpu')
+    $FanZeroMin = 30
+    $FanZeroMax = 60
+    function Get-FanZeroKey([string]$target) { return ('fan_zero_{0}' -f $target) }
 
     function Get-FanClamp([double]$v, [double]$lo, [double]$hi) {
         if ($v -lt $lo) { return $lo }
@@ -656,7 +664,9 @@ $script:fanLogic = {
         $d.caseGroup = @()          # header names; empty = caseFanChannel only (filled in on load)
         $d.quietStopBelow = 50      # Quiet: case fans on Auto may stop below this (deg C), resume 5 C higher
         $d.quietHoldAt = 60         # Quiet: case fans on Auto step up slowly while warmer than this (deg C)
-        $d.fanCal = @{}             # per target: startDuty, minRpm, maxRpm, ts (from "Calibrate fans"); floorMin (stall guard)
+        # Zero RPM: the fan rests below this (deg C), runs again 5 C higher; 0 = off
+        foreach ($t in $FanZeroTargets) { $d[(Get-FanZeroKey $t)] = 0 }
+        $d.fanCal = @{}             # per target: startDuty, minRpm, maxRpm, ts, zero, noStop (from "Calibrate fans"); floorMin (stall guard)
         return $d
     }
 
@@ -696,11 +706,18 @@ $script:fanLogic = {
         if ($null -ne $sd -and $null -ne $lo -and $null -ne $hi -and $ts -and
             $sd -ge 0 -and $sd -le 100 -and $hi -gt 0 -and $hi -le 20000 -and $lo -ge 0 -and $lo -le $hi) {
             $o.startDuty = [int]$sd; $o.minRpm = [int]$lo; $o.maxRpm = [int]$hi; $o.ts = $ts
+            foreach ($f in 'zero', 'noStop') { if ((Get-FanField $e $f) -eq $true) { $o[$f] = $true } }
         }
         if ($o.Count -eq 0) { return $null }
         return $o
     }
     function Test-FanCal($cal) { return [bool]($null -ne $cal -and [string]$cal.ts -and [int]$cal.maxRpm -gt 0) }
+    # The rest temperature of a target, 0 = never rests. Only a fan the
+    # calibration saw standing still at 0% may rest, never the CPU fan.
+    function Get-FanZeroBelow([string]$target, $s, $cal) {
+        if ($FanZeroTargets -notcontains $target -or -not (Test-FanCal $cal) -or -not $cal.zero) { return 0 }
+        return [int]$s[(Get-FanZeroKey $target)]
+    }
 
     # Validation of the new keys, field by field: a junk value (empty text,
     # text that is not a number, true/false) falls back to its default and
@@ -732,6 +749,10 @@ $script:fanLogic = {
         $h = ConvertTo-FanNumber $s.quietHoldAt
         if ($null -eq $h) { $h = [double]$def.quietHoldAt }
         $s.quietHoldAt = Get-FanRound (Get-FanClamp $h 40 85)
+        foreach ($t in $FanZeroTargets) {
+            $zk = Get-FanZeroKey $t
+            if ($s[$zk] -gt 0) { $s[$zk] = Get-FanRound (Get-FanClamp $s[$zk] $FanZeroMin $FanZeroMax) }
+        }
         $cal = @{}
         foreach ($t in $FanTargets) {
             $c = ConvertTo-FanCal (Get-FanField $s.fanCal $t)
@@ -965,11 +986,10 @@ $script:fanLogic = {
             if ($boost -and $target -eq 'case') {
                 return @{ Kind = 'duty'; Duty = [int][math]::Max($floor, [math]::Min(100, [int]$s.boostCase)); Unit = 'pct'; Slew = $false }
             }
-            # only the case group on Auto rests: a % or RPM value is followed
-            # as set, and the GPU keeps its curve (a handed-back NVIDIA card
-            # did not restart its own fans when warm)
-            if ($stopped -and $target -eq 'case' -and $unit -eq 'auto') { return @{ Kind = 'stop'; Duty = 0; Unit = $unit; Slew = $false } }
         }
+        # a fan rests only where it follows a temperature: a fixed % or RPM
+        # value is kept as set (Invoke-FanApply decides who may rest)
+        if ($stopped -and $target -ne 'cpu' -and ($unit -eq 'auto' -or $mode -eq 'curve')) { return @{ Kind = 'stop'; Duty = 0; Unit = $unit; Slew = $false } }
         if ($unit -eq 'auto') {
             if ($null -eq $t) { return @{ Kind = 'hold'; Unit = $unit } }
             $v = Get-CurvePoint ([double]$t) (Get-FanSmartPoints $target)
@@ -1242,6 +1262,14 @@ $script:fanLogic = {
                 if ($s.fanCal -is [hashtable]) { $calK = $s.fanCal[$k] }
                 $floor = Get-FanFloor $k $calK $st.Min
                 if ($mode -eq 'quiet' -and $k -eq 'case' -and @('pct', 'rpm') -notcontains [string]$s[(Get-FanUnitKey $mode $k)]) { Step-FanQuiet $st $tq ([double]$s.quietStopBelow) }
+                elseif ((Get-FanZeroBelow $k $s $calK) -gt 0 -and (@('auto', 'curve') -contains $mode -or @('pct', 'rpm') -notcontains [string]$s[(Get-FanUnitKey $mode $k)])) {
+                    # a card heats up faster than the 10 s mean follows: 10 C past
+                    # the stop point its reading of the moment counts
+                    $zb = [double](Get-FanZeroBelow $k $s $calK)
+                    $zt = $tq
+                    if ($k -eq 'gpu' -and $null -ne $t -and [double]$t -ge $zb + 10) { $zt = $t }
+                    Step-FanQuiet $st $zt $zb
+                }
                 else { $st.Stopped = $false; $st.QSince = 1e9 }
                 $want = Get-FanDesired $mode $k $s $cpuT $gpuT $floor $st.Stopped $boost
                 if ($want.Kind -ne 'hold') { $st.LostMs = 0 }
@@ -1273,9 +1301,9 @@ $script:fanLogic = {
                 }
                 if ($want.Kind -ne 'duty') { $st.StallMs = 0 }
                 if ($want.Kind -eq 'stop') {
-                    # NVIDIA cards refuse levels under their minimum: hand the
-                    # card back instead, whose own 0-RPM mode stops it when cool.
-                    if ($k -eq 'gpu' -and $st.Min -gt 0) { Set-FanTargetDefault $st }
+                    # A card that took 0% in the calibration gets 0%. Any other
+                    # one refuses levels under its minimum: hand it back.
+                    if ($k -eq 'gpu' -and $st.Min -gt 0 -and -not ($calK -and $calK.zero)) { Set-FanTargetDefault $st }
                     else { Set-FanTargetDuty $st 0; $st.Cur = 0.0 }
                     $st.Target = 0
                 } elseif ($want.Kind -eq 'duty') {
@@ -1327,7 +1355,8 @@ $script:fanLogic = {
 
     # Calibration: every target with a control and a tach ramps up from its
     # lowest step at the same time (about a minute). The CPU fan starts at
-    # 20% (it never stops, not even here) and the card at its own minimum.
+    # 20% (it never stops, not even here). The card tries 0% first (Zero RPM
+    # needs to know whether it can stop), then goes on from its own minimum.
     # Est = a target's expected run time; the 0% step's wait moves it.
     function New-FanCalRun($fanSt) {
         $plan = @{}
@@ -1339,6 +1368,7 @@ $script:fanLogic = {
             if ($k -eq 'cpu') { $lo = 20 }
             elseif ($k -eq 'gpu') { $lo = [int][math]::Ceiling($st.Min) }
             $steps = @($lo) + @($FanCalSteps | Where-Object { $_ -gt $lo })
+            if ($k -eq 'gpu' -and $lo -gt 0) { $steps = @(0) + $steps }
             $ms = 8000 + 6000 + 3000 * [math]::Max(0, $steps.Count - 2)
             if ($ms -gt $longest) { $longest = $ms }
             $plan[$k] = @{ Steps = $steps; Idx = 0; Ms = 0; Rpms = @(); Levels = @(); Samples = @(); Started = $false; Done = $false; Result = $null
@@ -1457,6 +1487,8 @@ $script:fanLogic = {
         if ($maxRpm -le 0 -or $maxRpm -lt $minRpm) { return $null }
         $o = @{ startDuty = $start; minRpm = $minRpm; maxRpm = $maxRpm }
         if ($noStop) { $o.noStop = $true }
+        # took 0% and stood still there: this fan can rest (Zero RPM)
+        elseif ([int]$ok[0].Duty -eq 0) { $o.zero = $true }
         return $o
     }
 }
@@ -5737,6 +5769,7 @@ function Update-GlassFans([string]$mode) {
     (G 'FCurvePick').Visibility = $(if ($isCurve) { 'Visible' } else { 'Collapsed' })
     (G 'CurvePanel').Visibility = $(if ($isCurve) { 'Visible' } else { 'Collapsed' })
     Update-GFanCal
+    Update-GFanZero
     if ($isCurve) {
         Update-GCurveHead
         [void](G 'CurveCanvas').Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Loaded, [action]{ Show-GlassCurve })
@@ -5829,6 +5862,43 @@ foreach ($i in 1..5) {
     foreach ($k in (Get-GFanResetKeys $mode)) { Set-GSetting $k $defaults[$k] }
     Update-GlassFans $mode
 })
+
+# --- Zero RPM card: the temperature below which a fan may rest ---
+# One slider per fan; its far left (one under FanZeroMin) is Off. Usable only
+# for a fan the calibration saw standing still at 0%.
+function Format-GFanZero([int]$v) { $(if ($v -lt $script:FanZeroMin) { 'Off' } else { '{0}{1}' -f $v, [char]0xB0 }) }
+function Get-GFanZeroCaption([string]$t) {
+    $cal = Get-GFanCal $script:settings $t
+    if (-not $cal) { return 'Calibrate first, so Vento knows whether this fan can stop' }
+    if (-not $cal.zero) { return $(if ($cal.noStop) { 'This fan keeps turning at 0%' } else { 'Calibrate again, so Vento knows whether this fan can stop' }) }
+    if ([int]$script:settings[(Get-FanZeroKey $t)] -le 0) { return $(if ($t -eq 'case') { 'Off: stops only in Quiet, on Auto' } else { 'Off: never stops' }) }
+    return 'Stops below this on Auto and curves, runs again 5{0} higher' -f [char]0xB0
+}
+function Update-GFanZero {
+    foreach ($t in $script:FanZeroTargets) {
+        $n = $script:gFanUi[$t]; $sl = G "FZS$n"
+        $cal = Get-GFanCal $script:settings $t
+        $can = [bool]($cal -and $cal.zero)
+        $v = [int]$script:settings[(Get-FanZeroKey $t)]
+        if (-not $can -or $v -le 0) { $v = $script:FanZeroMin - 1 }
+        $was = $script:gFansLoading; $script:gFansLoading = $true
+        try { $sl.IsEnabled = $can; if ([int]$sl.Value -ne $v) { $sl.Value = [double]$v } } finally { $script:gFansLoading = $was }
+        (G "FZV$n").Text = Format-GFanZero $v
+        $cap = Get-GFanZeroCaption $t
+        if ((G "FZC$n").Text -ne $cap) { (G "FZC$n").Text = $cap }
+    }
+}
+foreach ($t in $script:FanZeroTargets) {
+    $sl = G "FZS$($script:gFanUi[$t])"
+    $sl.Minimum = [double]($script:FanZeroMin - 1); $sl.Maximum = [double]$script:FanZeroMax
+    $sl.Tag = $t
+    $sl.Add_ValueChanged({ param($s, $e)
+        if ($script:gFansLoading) { return }
+        $v = [int]$s.Value
+        Set-GSetting (Get-FanZeroKey ([string]$s.Tag)) $(if ($v -lt $script:FanZeroMin) { 0 } else { $v })
+        Update-GFanZero
+    })
+}
 
 # --- calibration card ---
 $script:gCalMsg = ''
