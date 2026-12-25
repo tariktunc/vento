@@ -576,6 +576,9 @@ $script:fanLogic = {
     # Stall guard for % duty (RPM targets have their own fault check): a fan
     # whose tach reads 0 for 10 s while it is driven at or above its floor
     # gets a floor 5 points higher, up to 60%, kept in fanCal.<target>.floorMin.
+    # A fan that keeps stopping and restarting counts too: a turning reading
+    # takes its time off the count again instead of clearing it, so the guard
+    # acts once 0 readings outweigh the turning ones by 10 s.
     $FanStallMs = 10000
     $FanStallStep = 5
     $FanStallMax = 60
@@ -1166,14 +1169,19 @@ $script:fanLogic = {
     # Stall guard for a target on a % duty (curve, smart curve, fixed %,
     # boost). freshMs as for Step-FanRpm. A tach that has never read above 0
     # is not trusted (a hub may have none) and is left alone. Tach 0 for
-    # FanStallMs while the fan is driven at or above its floor -> Fault, and
+    # FanStallMs (net of the time it turned, see FanStallMs) while the fan is
+    # driven at or above its floor -> Fault, and
     # the floor goes up by FanStallStep (at most FanStallMax): returns that
     # new floor once, else $null. The fault clears once the tach reads again.
     function Step-FanStall($st, [int]$floor, [int]$freshMs) {
         if ($freshMs -le 0) { return $null }
         $rpm = Get-FanTach $st
         if ($null -eq $rpm) { return $null }
-        if ($rpm -gt 0) { $st.TachSeen = $true; $st.StallMs = 0; $st.Fault = $false; return $null }
+        if ($rpm -gt 0) {
+            $st.TachSeen = $true; $st.Fault = $false
+            $st.StallMs = [math]::Max(0, $st.StallMs - $freshMs)
+            return $null
+        }
         if (-not $st.TachSeen -or $st.Mode -ne 'soft' -or $st.Written -lt $floor) { $st.StallMs = 0; return $null }
         $st.StallMs += $freshMs
         if ($st.StallMs -lt $FanStallMs) { return $null }
