@@ -2,6 +2,9 @@
 settings.json
 error.log
 hata.log
+fan-default.json
+vento.log
+vento.old.log
 
 # Backups / scratch
 *.bak

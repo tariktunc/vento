@@ -46,6 +46,7 @@ Name: "desktopicon"; Description: "Create a &desktop icon"; Flags: unchecked
 [Files]
 Source: "..\Vento.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\app.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\guard.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\vento.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\assets\logo.png"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\assets\logo\*.png"; DestDir: "{app}\assets\logo"; Flags: ignoreversion
@@ -73,6 +74,31 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 ; relaunch the app when they finish.
 Filename: "{app}\Vento.exe"; Description: "Launch {#AppName}"; Flags: nowait postinstall shellexec
 
+[Code]
+{ The fan guard outlives Vento by a moment (it gives the fans back). It uses
+  the files in lib and writes to vento.log: let it finish first. }
+procedure WaitForGuard;
+var
+  I: Integer;
+begin
+  for I := 1 to 75 do
+  begin
+    if not CheckForMutexes('Global\VentoGuard') then Break;
+    Sleep(200);
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  WaitForGuard;
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then WaitForGuard;
+end;
+
 [UninstallRun]
 ; Remove the autostart task if the user enabled it in-app
 Filename: "schtasks.exe"; Parameters: "/Delete /F /TN ""{#AppName}"""; Flags: runhidden; RunOnceId: "DelVentoTask"
@@ -81,3 +107,6 @@ Filename: "schtasks.exe"; Parameters: "/Delete /F /TN ""{#AppName}"""; Flags: ru
 ; Runtime state the app writes next to itself
 Type: files; Name: "{app}\settings.json"
 Type: files; Name: "{app}\error.log"
+Type: files; Name: "{app}\fan-default.json"
+Type: files; Name: "{app}\vento.log"
+Type: files; Name: "{app}\vento.old.log"

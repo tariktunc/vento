@@ -6,6 +6,22 @@ Downloads for every release are on the [releases page](https://github.com/Henker
 
 ---
 
+## Unreleased
+
+### Added
+- **Zero RPM.** Case fans, single headers and the graphics card can rest below a temperature
+  you pick. Only fans the calibration saw standing still at 0% may, never the CPU fan or a pump.
+- **Headers on their own.** Each motherboard fan header can join the case group, get its own row
+  with its own speeds and curve, or stay with the BIOS.
+- **Boards with more than one fan chip**, and opt-in fan control for older Radeon cards.
+- **Fan guard.** A small helper process gives the fans back to the BIOS and the card when Vento
+  crashes, hangs or is killed.
+- **Fan log** (Settings > Fan log): mode changes, stops, stalls and handovers.
+
+### Fixed
+- Graphics card fans that kept stopping and restarting at a low speed were not seen as stalled.
+- Without the guard, Quiet no longer stops the case fans.
+
 ## 1.10.0 — 2026-12-25
 
 Every fan can now be set on its own, and Auto runs on Vento's own curves.

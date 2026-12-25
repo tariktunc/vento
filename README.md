@@ -161,11 +161,16 @@ name (e.g. `"Temperature #3"`) to override.
 
 ## Safety notes
 
+- While Vento runs, Vento drives the fans. When it ends, crashes, is killed or hangs, a small
+  helper process (`guard.ps1`) gives the motherboard its BIOS fan settings back and the
+  graphics card its own control. Without the helper, Zero RPM stays off.
+- `vento.log` (Settings > Fan log) records mode changes, stops, stalls, temperature trips and
+  every handover, plus a status line a minute. It stays on your PC and is capped at about 2 MB.
 - The CPU fan never stops and is never driven below 30 %. Case fans only stop in Quiet,
   set to Auto, while the PC is cool, or where you turn Zero RPM on. Until you calibrate, motherboard fans stay at 35 % or more.
 - On exit all fan channels are handed back to the BIOS and the graphics card, and after the
-  PC wakes from sleep the active mode is re-applied. If Vento is ended from Task Manager the
-  fans keep their last speed: restart the PC to give them back to the BIOS.
+  PC wakes from sleep the active mode is re-applied. Only if the helper is ended together with
+  Vento do the fans keep their last speed, until Vento starts again or the PC restarts.
 - A fan that follows a temperature goes back to the BIOS or the card when the reading is
   missing for 10 seconds.
 - Display writes are limited to codes a monitor advertises; the manufacturer-private VCP
@@ -175,7 +180,7 @@ name (e.g. `"Temperature #3"`) to override.
 
 ## How it works
 
-One script, a few threads: an MTA runspace owns LibreHardwareMonitor exclusively (polling
+One script, a few threads, and the small fan guard process described above: an MTA runspace owns LibreHardwareMonitor exclusively (polling
 sensors and applying modes), a dedicated runspace serializes DDC/CI monitor traffic, a
 real-time ETW consumer counts frame presents, and the STA thread runs the WPF window,
 overlay and tray icon. They communicate through a synchronized hashtable — the UI never

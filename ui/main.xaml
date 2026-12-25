@@ -516,7 +516,7 @@
                       <Path Data="{StaticResource FanGeometry}" Style="{StaticResource FluentIcon}" Fill="{StaticResource TextPrimaryBrush}"/>
                     </Border>
                     <StackPanel Grid.Column="1" Margin="16,0" VerticalAlignment="Center">
-                      <TextBlock x:Name="FNCase" Text="Case fans" Style="{StaticResource Body}"/>
+                      <TextBlock x:Name="FNCase" Text="Case fans" Style="{StaticResource Body}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                       <TextBlock x:Name="FTCCase" Text="" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                     <Border Grid.Column="2" x:Name="FUHCase" Style="{StaticResource SegHost}" Margin="0,0,12,0">
@@ -630,6 +630,7 @@
 
               <!-- Curve mode: pick a fan, then drag its four points -->
               <Border x:Name="FCurvePick" Style="{StaticResource SettingsCard}" Visibility="Collapsed">
+                <StackPanel>
                 <Grid>
                   <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <Border Style="{StaticResource IconTile}">
@@ -639,14 +640,15 @@
                     <TextBlock Text="Fan" Style="{StaticResource Body}"/>
                     <TextBlock Text="Each fan has its own curve" Style="{StaticResource Caption}"/>
                   </StackPanel>
-                  <Border Grid.Column="2" Style="{StaticResource SegHost}">
-                    <StackPanel Orientation="Horizontal">
+                </Grid>
+                  <Border Style="{StaticResource SegHost}" HorizontalAlignment="Left" Margin="0,12,0,0">
+                    <WrapPanel>
                       <RadioButton x:Name="FCvCpu" GroupName="FCv" Style="{StaticResource SegItem}" Content="CPU fan" Tag="cpu"/>
 <!-- own-rows -->                      <RadioButton x:Name="FCvCase" GroupName="FCv" Style="{StaticResource SegItem}" Content="Case fans" Tag="case" IsChecked="True"/><!-- /own-rows -->
                       <RadioButton x:Name="FCvGpu" GroupName="FCv" Style="{StaticResource SegItem}" Content="Graphics card" Tag="gpu"/>
-                    </StackPanel>
+                    </WrapPanel>
                   </Border>
-                </Grid>
+                </StackPanel>
               </Border>
               <Border x:Name="CurvePanel" Style="{StaticResource Card}" Padding="18,14,18,12" Visibility="Collapsed">
                 <StackPanel>
@@ -1715,9 +1717,20 @@
               <Border Style="{StaticResource Card}" Padding="16,12,16,4">
                 <StackPanel>
                   <TextBlock Text="Motherboard fan headers" Style="{StaticResource Body}"/>
-                  <TextBlock Text="Case group: run together. Own: its own row on the Fans page. BIOS: Vento leaves it alone, the right choice for a pump." Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                  <TextBlock Text="Case group: run together. Own: its own row on the Fans page. BIOS: Vento leaves it alone, the right choice for a pump." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                   <StackPanel x:Name="CaseGroupRows"/>
                 </StackPanel>
+              </Border>
+              <Border Style="{StaticResource SettingsCard}">
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <Border Style="{StaticResource IconTile}"><TextBlock Text="&#xE8A5;" Style="{StaticResource Glyph}" HorizontalAlignment="Center"/></Border>
+                  <StackPanel Grid.Column="1" Margin="16,0" VerticalAlignment="Center">
+                    <TextBlock Text="Fan log" Style="{StaticResource Body}"/>
+                    <TextBlock Text="What the fans did and why, with a status line every minute" Style="{StaticResource Caption}"/>
+                  </StackPanel>
+                  <Button Grid.Column="2" x:Name="LogOpen" Style="{StaticResource FluentButton}" Content="Open" FontSize="13" MinHeight="28" Padding="12,3" MinWidth="80" VerticalAlignment="Center"/>
+                </Grid>
               </Border>
               <Border x:Name="AmdFanRow" Style="{StaticResource SettingsCard}" Visibility="Collapsed">
                 <Grid>
