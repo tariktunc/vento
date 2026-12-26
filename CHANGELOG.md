@@ -6,6 +6,20 @@ Downloads for every release are on the [releases page](https://github.com/Henker
 
 ---
 
+## 1.13.0 — 2026-12-26
+
+Case fans sets them all, or every case fan has its own speed.
+
+### Changed
+- **Case fans sets all case fans, or each has its own speed.** One switch turns that over: the
+  fans start from their speed now and Case fans is off until you switch back. Quiet's rest and
+  boost work for them as before.
+- The list under Case fans folds away with an arrow, and a fan shows once, not twice.
+- Settings from 1.12.0 with one case fan on its own open with every fan on its own, at the
+  same speeds.
+
+---
+
 ## 1.12.0 — 2026-12-26
 
 Case fans is the main control, and fan names come from the board.

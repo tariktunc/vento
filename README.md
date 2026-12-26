@@ -37,9 +37,10 @@ stream — so FPS works on any GPU without a vendor SDK.
   the graphics card fan (NVIDIA) each take Auto, a fixed percentage or a target RPM that
   Vento holds. AMD cards can join in Settings (experimental, older cards only); Intel cards
   keep their own fan control and Vento shows their speed.
-- **Case fans, together or one by one** — the Case fans row sets every case fan at once, and
-  the fans it drives are listed under it. Switch one on to give it its own speed, curve and
-  Zero RPM; switch it off and it follows Case fans again. At least one fan always follows.
+- **Case fans, together or one by one** — Case fans sets every case fan at once. Its arrow
+  opens the list of fans below it, where one switch turns them over to their own rows: each
+  then has its own speed, curve and Zero RPM (up to six), and Case fans is off. Switch back
+  and they all follow Case fans again.
 - **Real socket names** — Settings offers the fan sockets your board reports (CPU_FAN,
   CHA_FAN1 ...). Boards don't say which header of the fan chip each one is, so **Identify**
   runs one fan at full speed for a few seconds and you pick its socket; until then a header
@@ -144,7 +145,7 @@ build\build-exe.ps1     # compiles Vento.exe (launcher with icon + UAC manifest)
 ISCC.exe installer\vento.iss   # builds dist\VentoSetup.exe (Inno Setup 6)
 ```
 
-Tagging a release (`git tag v1.12.0 && git push --tags`) builds the installer and publishes
+Tagging a release (`git tag v1.13.0 && git push --tags`) builds the installer and publishes
 it via GitHub Actions. Release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Configuration
