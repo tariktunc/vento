@@ -472,8 +472,22 @@
 
               <Grid Margin="0,20,0,8">
                 <TextBlock x:Name="FansSection" Text="Quiet mode" Style="{StaticResource BodyStrong}" VerticalAlignment="Center"/>
-                <Button x:Name="FansReset" Style="{StaticResource FluentButton}" Content="Reset to defaults" FontSize="13" MinHeight="28" Padding="12,3" HorizontalAlignment="Right"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                  <Button x:Name="FansReset" Style="{StaticResource FluentButton}" Content="Reset to defaults" FontSize="13" MinHeight="28" Padding="12,3" Margin="0,0,8,0"/>
+                  <Button x:Name="FansHeaders" Style="{StaticResource FluentButton}" Content="Fan headers" FontSize="13" MinHeight="28" Padding="12,3"/>
+                </StackPanel>
               </Grid>
+              <!-- over a safety limit: why the picked mode is not running -->
+              <Border x:Name="FHeatHint" Style="{StaticResource SettingsCard}" Visibility="Collapsed">
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <Border Style="{StaticResource IconTile}"><TextBlock Text="&#xE7BA;" Style="{StaticResource Glyph}" HorizontalAlignment="Center"/></Border>
+                  <StackPanel Grid.Column="1" Margin="16,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="FHeatText" Style="{StaticResource Body}" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="FHeatSub" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
               <!-- Auto: Vento runs every fan on its own curves -->
               <Border x:Name="FAutoHint" Style="{StaticResource SettingsCard}" Visibility="Collapsed">
                 <Grid>
@@ -1712,12 +1726,12 @@
                 <StackPanel x:Name="HotkeyRows"/>
               </Border>
 
-              <TextBlock Text="Fans" Style="{StaticResource BodyStrong}" Margin="0,20,0,8"/>
+              <TextBlock x:Name="FanHeadersTitle" Text="Fans" Style="{StaticResource BodyStrong}" Margin="0,20,0,8"/>
               <!-- What each header does: one row per motherboard header (built by app.ps1) -->
               <Border Style="{StaticResource Card}" Padding="16,12,16,4">
                 <StackPanel>
                   <TextBlock Text="Motherboard fan headers" Style="{StaticResource Body}"/>
-                  <TextBlock Text="Case group: run together. Own: its own row on the Fans page. BIOS: Vento leaves it alone, the right choice for a pump." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                  <TextBlock Text="Identify runs one fan at full speed for a few seconds, so you see which one it is. Name a pump Pump: it then keeps at least 60% and never stops. Case group: run together. Own: its own row on the Fans page. BIOS: Vento leaves it alone, the right choice for a pump." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                   <StackPanel x:Name="CaseGroupRows"/>
                 </StackPanel>
               </Border>
