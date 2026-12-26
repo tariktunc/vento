@@ -1,10 +1,10 @@
 ﻿; Vento installer script (Inno Setup 6)
-; Build: ISCC.exe installer\vento.iss  ->  dist\VentoSetup-1.0.0.exe
+; Build: ISCC.exe installer\vento.iss  ->  dist\VentoSetup.exe
 
 #define AppName "Vento"
 ; CI can override with: ISCC /DAppVersion=x.y.z  (keep in sync with app.ps1)
 #ifndef AppVersion
-#define AppVersion "1.10.0"
+#define AppVersion "1.11.0"
 #endif
 #define AppPublisher "Blakfy"
 #define AppURL "https://github.com/Henkerr/vento"
