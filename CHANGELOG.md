@@ -6,6 +6,21 @@ Downloads for every release are on the [releases page](https://github.com/Henker
 
 ---
 
+## 1.12.0 — 2026-12-26
+
+Case fans is the main control, and fan names come from the board.
+
+### Added
+- **Case fans as the main control.** The Fans page lists every case fan under Case fans. They
+  follow it until you switch one on for its own speed, which starts from what it was doing.
+- **Socket names from the board.** The fan names in Settings come from the sockets your board
+  reports (CPU_FAN, CHA_FAN1 ...), matched with Identify. The log lists them.
+
+### Changed
+- The Case fans row always goes by that name, also when it drives a single fan.
+
+---
+
 ## 1.11.0 — 2026-12-26
 
 Fans that can stop may rest, every header can be set on its own, and your settings hold.

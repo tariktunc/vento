@@ -15,7 +15,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:AppName    = 'Vento'
-$script:AppVersion = '1.11.0'
+$script:AppVersion = '1.12.0'
 
 # App folder ($PSScriptRoot can be empty in exotic hosts)
 $script:AppRoot = $PSScriptRoot
@@ -737,6 +737,18 @@ $script:fanLogic = {
         $n = ([regex]::Replace($v, '[\s\p{C}]+', ' ')).Trim()
         if ($n.Length -gt $FanNameMax) { $n = $n.Substring(0, $FanNameMax).Trim() }
         return $n
+    }
+    # The fan sockets among the port names the board's BIOS reports (CPU_FAN,
+    # CHA_FAN1, W_PUMP+ ...). It says which sockets exist, not which header of
+    # the fan chip each one is: that match is the user's, with Identify.
+    function Select-FanSockets($ports) {
+        $o = @()
+        foreach ($p in @($ports)) {
+            $n = ConvertTo-FanName $p
+            if ($n -and $o -notcontains $n -and $o.Count -lt 24 -and
+                [regex]::IsMatch($n, 'fan|pump|aio|cpu_?opt', 'IgnoreCase, CultureInvariant')) { $o += $n }
+        }
+        return , $o
     }
     # One calibration entry, or $null when it holds nothing usable. The
     # measured part (startDuty, minRpm, maxRpm, ts) is kept only whole and
@@ -2198,6 +2210,10 @@ $worker = {
             $chips = @($sio) + @($chips | Where-Object { $_ -ne $sio -and @($_.Sensors | Where-Object { @('Fan', 'Control') -contains $_.SensorType.ToString() }).Count -gt 0 })
             $chips = @($chips | Where-Object { $_ })
         }
+        try {
+            $sync.Data.FanSockets = Select-FanSockets @(Get-CimInstance Win32_PortConnector -OperationTimeoutSec 5 -ErrorAction Stop | ForEach-Object {
+                $(if ($_.InternalReferenceDesignator) { [string]$_.InternalReferenceDesignator } else { [string]$_.ExternalReferenceDesignator }) })
+        } catch { $sync.Data.FanSockets = @() }
 
         $allFans = @(); $allCtls = @(); $mainCtls = @(); $mainFans = @()
         if ($sio) {
@@ -2563,6 +2579,7 @@ $worker = {
         $logFile = [string]$sync.LogFile
         $logWas = $null; $logErr = ''; $logAt = [long]-60000
         Write-VentoLog $logFile 'vento' ('board {0}, fan chips {1}, headers {2}' -f $sync.Data.MbName, $chips.Count, (@($allCtls | ForEach-Object { $_.Name }) -join ', '))
+        Write-VentoLog $logFile 'vento' ('fan sockets of the board: {0}' -f $(if (@($sync.Data.FanSockets).Count) { @($sync.Data.FanSockets) -join ', ' } else { 'not reported' }))
         Write-VentoLog $logFile 'vento' ('card {0}, fan control {1}' -f $sync.Data.GpuName, $sync.Data.GpuFanControl)
         Write-FanRoles
         # No fan speed is written before the guard (guard.ps1) has its copy of
@@ -6141,6 +6158,90 @@ $script:gFanTargetName = @{ cpu = 'CPU fan'; case = 'Case fans'; gpu = 'Graphics
 foreach ($t in $script:FanOwnSlots) { $script:gFanUi[$t] = $t.ToUpperInvariant(); $script:gFanTargetName[$t] = $t }
 $script:gFansMode = $null
 $script:gFansLoading = $false
+# --- the case fans under the Case fans row ---
+# Every case fan follows that row (the case group) until its switch gives it
+# its own speed; switched off again it goes back to following. A fan the BIOS
+# still runs can be added.
+$script:gCaseFanKey = $null
+$script:gCaseFanUi = @{}
+function Get-GCaseFanRows($s) {
+    $o = @()
+    foreach ($h in (Get-GHeaders)) {
+        $nm = [string]$h.Name; $role = Get-GHeaderRole $s $nm
+        if ($role -eq 'cpu' -or (Test-FanPump $s $nm)) { continue }
+        if ($role -eq 'bios' -and -not $h.Seen) { continue }
+        $o += , @{ Name = $nm; Role = $role; Rpm = $h.Rpm; Seen = $h.Seen }
+    }
+    return , $o
+}
+function Get-GCaseFanKey($rows) {
+    return (@($rows | ForEach-Object { '{0}~{1}~{2}' -f $_.Name, $_.Role, (Get-FanName $script:settings $_.Name) }) -join '|')
+}
+function Format-GCaseFan($r) {
+    $p = @()
+    if ((Get-FanName $script:settings $r.Name) -ne $r.Name) { $p += $r.Name }
+    if ($null -ne $r.Rpm) { $p += $(if ([int]$r.Rpm -gt 0) { '{0} RPM' -f [int]$r.Rpm } elseif ($r.Seen) { 'Not turning' } else { 'No fan detected' }) }
+    $p += $(switch ($r.Role) { 'case' { 'Follows Case fans' } 'own' { 'Own speed' } default { 'Run by the BIOS' } })
+    return ($p -join (' {0} ' -f [char]0xB7))
+}
+function Set-GCaseFan([string]$name, [string]$role) {
+    $ch = Get-GHeaderChange $script:settings $name $role
+    if ($null -ne $ch) { Set-GSettings $ch }
+    Update-GlassFans $script:gFansMode
+}
+function Show-GCaseFans {
+    $card = G 'FCaseList'; $list = G 'FCaseRows'
+    # right under Case fans, or under the fan picker in Curve mode
+    $curve = ($script:gFansMode -eq 'curve')
+    $after = $(if ($curve) { G 'FCurvePick' } else { G 'FRowCase' })
+    $box = $after.Parent
+    if ($card.Parent -ne $box -or $box.Children.IndexOf($card) -ne $box.Children.IndexOf($after) + 1) {
+        $card.Parent.Children.Remove($card)
+        $box.Children.Insert($box.Children.IndexOf($after) + 1, $card)
+    }
+    $card.Margin = $(if ($curve) { '0,0,0,4' } else { '28,0,0,4' })
+    $rows = Get-GCaseFanRows $script:settings
+    $script:gCaseFanKey = Get-GCaseFanKey $rows
+    $list.Children.Clear(); $script:gCaseFanUi = @{}
+    $card.Visibility = $(if ($rows.Count -eq 0 -or $script:gFansMode -eq 'auto') { 'Collapsed' } else { 'Visible' })
+    for ($i = 0; $i -lt $rows.Count; $i++) {
+        $r = $rows[$i]; $label = Get-FanName $script:settings $r.Name
+        if ($i) { $dv = New-Object System.Windows.Controls.Border; $dv.Height = 1; $dv.Background = $script:app.FindResource('DividerBrush'); [void]$list.Children.Add($dv) }
+        $g = New-Object System.Windows.Controls.DockPanel; $g.MinHeight = 48
+        if ($r.Role -eq 'bios') {
+            $c = New-Object System.Windows.Controls.Button; $c.Style = $script:app.FindResource('FluentButton'); $c.Content = 'Add to case fans'
+            $c.FontSize = 13; $c.MinHeight = 28; $c.Padding = '12,3'
+            $c.Tag = @($r.Name, 'case')
+            $c.Add_Click({ param($s, $e) Set-GCaseFan ([string]$s.Tag[0]) ([string]$s.Tag[1]) })
+        } else {
+            $to = $(if ($r.Role -eq 'own') { 'case' } else { 'own' })
+            $c = New-Object System.Windows.Controls.CheckBox; $c.Style = $script:app.FindResource('ToggleSwitch'); $c.IsChecked = ($r.Role -eq 'own')
+            $c.Tag = @($r.Name, $to)
+            $c.IsEnabled = ($null -ne (Get-GHeaderChange $script:settings $r.Name $to))
+            $tip = $(if ($c.IsEnabled) { 'Give this fan its own speed' } else { 'At least one fan follows Case fans: set this one there' })
+            $c.ToolTip = $tip; [System.Windows.Controls.ToolTipService]::SetShowOnDisabled($c, $true)
+            $c.Add_Click({ param($s, $e) Set-GCaseFan ([string]$s.Tag[0]) ([string]$s.Tag[1]) })
+        }
+        [System.Windows.Automation.AutomationProperties]::SetName($c, $(if ($r.Role -eq 'bios') { "Add $label to case fans" } else { "Own speed for $label" }))
+        $c.VerticalAlignment = 'Center'; [System.Windows.Controls.DockPanel]::SetDock($c, 'Right')
+        $sp = New-Object System.Windows.Controls.StackPanel; $sp.VerticalAlignment = 'Center'; $sp.Margin = '0,4,12,4'
+        $t = New-Object System.Windows.Controls.TextBlock; $t.Text = $label; $t.Style = $script:app.FindResource('Body'); $t.TextTrimming = 'CharacterEllipsis'
+        $cp = New-Object System.Windows.Controls.TextBlock; $cp.Text = Format-GCaseFan $r; $cp.Style = $script:app.FindResource('Caption'); $cp.TextTrimming = 'CharacterEllipsis'
+        [void]$sp.Children.Add($t); [void]$sp.Children.Add($cp)
+        [void]$g.Children.Add($c); [void]$g.Children.Add($sp); [void]$list.Children.Add($g)
+        $script:gCaseFanUi[$r.Name] = @{ Cap = $cp; Switch = $c }
+    }
+}
+# live speeds; the rows are rebuilt only when a fan, its job or its name changes
+function Update-GCaseFansLive {
+    if (-not $script:gFansMode -or $script:gFansMode -eq 'auto') { return }
+    $rows = Get-GCaseFanRows $script:settings
+    if ((Get-GCaseFanKey $rows) -ne $script:gCaseFanKey) { Update-GlassFans $script:gFansMode; return }
+    foreach ($r in $rows) {
+        $u = $script:gCaseFanUi[$r.Name]; $x = Format-GCaseFan $r
+        if ($u -and $u.Cap.Text -ne $x) { $u.Cap.Text = $x }
+    }
+}
 # Rows, curve button and names of the headers on their own
 function Update-GOwnRows {
     foreach ($t in $script:FanOwnSlots) {
@@ -6148,17 +6249,13 @@ function Update-GOwnRows {
         $vis = $(if ($nm) { 'Visible' } else { 'Collapsed' })
         $script:gFanTargetName[$t] = $(if ($nm) { $nm } else { $t })
         foreach ($p in 'FRow', 'FZRow', 'FCalRow', 'FCv') { (G "$p$n").Visibility = $vis }
+        # a case fan with its own speed sits under Case fans, a pump does not
+        $pump = ($nm -and (Test-FanPump $script:settings ([string]$script:settings[(Get-FanOwnKey $t)])))
+        (G "FRow$n").Margin = $(if ($pump) { '0,0,0,4' } else { '28,0,0,4' })
         foreach ($p in 'FN', 'FZN', 'FCalN') { (G "$p$n").Text = $nm }
         (G "FCv$n").Content = $nm
         if (-not $nm -and $script:gCurveTarget -eq $t) { $script:gCurveTarget = 'case' }
     }
-    # a case group of one fan goes by that fan's name, if it has one
-    $nm = 'Case fans'
-    $g = Get-GCaseMembers $script:settings
-    if ($g.Count -eq 1) { $l = Get-FanName $script:settings ([string]$g[0]); if ($l -ne [string]$g[0]) { $nm = $l } }
-    $script:gFanTargetName.case = $nm
-    foreach ($p in 'FN', 'FZN', 'FCalN') { (G "${p}Case").Text = $nm }
-    (G 'FCvCase').Content = $nm
 }
 $script:gCurveTarget = 'case'
 
@@ -6296,6 +6393,7 @@ function Update-GHeatHint($d) {
 function Update-GlassFans([string]$mode) {
     $script:gFansMode = $mode
     Update-GOwnRows
+    Show-GCaseFans
     $name = $(switch ($mode) { 'quiet' { 'Quiet' } 'normal' { 'Normal' } 'performance' { 'Performance' } 'curve' { 'Curve' } default { 'Auto' } })
     (G 'FansSection').Text = "$name mode"
     $isAuto = ($mode -eq 'auto'); $isCurve = ($mode -eq 'curve')
@@ -6350,6 +6448,7 @@ function Update-GFanLive {
             if ((G "FUH$($script:gFanUi[$t])").IsEnabled -eq $none) { Update-GFanRow $t }
         }
     }
+    Update-GCaseFansLive
     $gk = [string]$(if ($sync.Data) { $sync.Data.GuardOk })
     if ($gk -ne $script:gGuardSeen) { $script:gGuardSeen = $gk; Update-GFanZero }
     Update-GFanCal
@@ -6787,6 +6886,16 @@ function Get-GHeaderChange($s, [string]$name, [string]$role) {
         $def = Get-FanDefaults
         foreach ($k in (Get-GCurveResetKeys $slot)) { $o[$k] = $def[$k] }
         foreach ($m in $script:FanModes) { foreach ($k in (Get-FanUnitKey $m $slot), (Get-FanPctKey $m $slot), (Get-FanRpmKey $m $slot)) { $o[$k] = $def[$k] } }
+        # a fan leaving the case group goes on as it ran there; a target RPM
+        # was measured on another fan, so that one starts on Auto
+        if ($is -eq 'case' -and $role -eq 'own') {
+            foreach ($m in $script:FanModes + 'curve') {
+                $u = [string]$s[(Get-FanUnitKey $m 'case')]
+                if ($u -ne 'rpm') { $o[(Get-FanUnitKey $m $slot)] = $u }
+            }
+            foreach ($m in $script:FanModes) { $o[(Get-FanPctKey $m $slot)] = $s[(Get-FanPctKey $m 'case')] }
+            foreach ($p in $script:gCurveKeys) { $o[(Get-FanCurveKey $slot 'pct' $p)] = $s[(Get-FanCurveKey 'case' 'pct' $p)] }
+        }
         $o[(Get-FanOwnKey $slot)] = $into
         $o[(Get-FanZeroKey $slot)] = 0
         $drop += $slot
@@ -6909,7 +7018,7 @@ function Show-GCaseGroup([string]$focus = '') {
         $sp = New-Object System.Windows.Controls.StackPanel; $sp.VerticalAlignment = 'Center'; $sp.Margin = '0,6,12,6'
         $head = New-Object System.Windows.Controls.DockPanel; $head.HorizontalAlignment = 'Left'
         $pen = New-Object System.Windows.Controls.Button; $pen.Style = $script:app.FindResource('IconButton')
-        $pen.Content = [string][char]0xE70F; $pen.Width = 24; $pen.Height = 22; $pen.Margin = '4,0,0,0'; $pen.ToolTip = 'Rename'
+        $pen.Content = [string][char]0xE70F; $pen.Width = 24; $pen.Height = 22; $pen.Margin = '4,0,0,0'; $pen.ToolTip = 'Pick its socket'
         [System.Windows.Controls.DockPanel]::SetDock($pen, 'Right')
         $t = New-Object System.Windows.Controls.TextBlock; $t.Text = $label; $t.Style = $script:app.FindResource('Body')
         $t.TextTrimming = 'CharacterEllipsis'; $t.VerticalAlignment = 'Center'
@@ -6928,11 +7037,10 @@ function Show-GCaseGroup([string]$focus = '') {
         [System.Windows.Automation.AutomationProperties]::SetName($ed, "Name of $nm")
         [System.Windows.Automation.AutomationProperties]::SetName($ib, "Identify $label")
         $pen.Add_Click({ param($s, $e)
-            $v = $s.Tag
-            $v.Edit.Text = $v.Text.Text
-            $v.Head.Visibility = 'Collapsed'; $v.Edit.Visibility = 'Visible'
-            $script:gHdrEdit = $v
-            [void]$v.Edit.Focus(); $v.Edit.SelectAll()
+            # no socket list from the board: straight to the text box
+            if (@($sync.Data.FanSockets).Count -eq 0) { Start-GHeaderEdit $s.Tag; return }
+            $cm = New-GHeaderMenu $s.Tag
+            $cm.PlacementTarget = $s; $cm.Placement = 'Bottom'; $cm.IsOpen = $true
         })
         $ed.Add_KeyDown({ param($s, $e)
             if ($e.Key -eq 'Return') { Stop-GHeaderEdit $true; $e.Handled = $true }
@@ -6948,7 +7056,7 @@ function Show-GCaseGroup([string]$focus = '') {
         [System.Windows.Controls.Grid]::SetColumn($cb, 2)
         $seg = New-Object System.Windows.Controls.StackPanel; $seg.Orientation = 'Horizontal'; $cb.Child = $seg
         $role = Get-GHeaderRole $script:settings $nm
-        foreach ($o in @(@('cpu', 'CPU'), @('case', 'Case group'), @('own', 'Own'), @('bios', 'BIOS'))) {
+        foreach ($o in @(@('cpu', 'CPU'), @('case', 'Case fans'), @('own', 'Own speed'), @('bios', 'BIOS'))) {
             $rb = New-Object System.Windows.Controls.RadioButton; $rb.Style = $script:app.FindResource('SegItem')
             $rb.GroupName = "FHdr$i"; $rb.Content = $o[1]; $rb.IsChecked = ($role -eq $o[0]); $rb.Tag = @($nm, $o[0])
             $rb.IsEnabled = ($role -eq $o[0] -or $null -ne (Get-GHeaderChange $script:settings $nm $o[0]))
@@ -6976,6 +7084,44 @@ function Show-GCaseGroup([string]$focus = '') {
     }
     Update-GHeaderTexts $hs
     if ($script:gHdrFocus) { [void]$script:gHdrFocus.Focus(); $script:gHdrFocus = $null }
+}
+# The names to pick from: the sockets the board reports. Typing one stays
+# possible, for a board that reports none and to mark a pump.
+function Get-GSocketChoices($s, [string]$header) {
+    $used = @(); $d = $sync.Data
+    foreach ($h in (Get-GHeaders)) { if ([string]$h.Name -ne $header) { $used += (Get-FanName $s ([string]$h.Name)) } }
+    $o = @()
+    foreach ($n in @($(if ($d) { $d.FanSockets }))) { if ($n) { $o += , @{ Name = [string]$n; Free = ($used -notcontains [string]$n); On = ((Get-FanName $s $header) -eq [string]$n) } } }
+    return , $o
+}
+function Set-GHeaderName([string]$header, [string]$text) {
+    Set-GSetting 'fanNames' (Get-GHeaderNames $script:settings $header $text)
+    Show-GCaseGroup
+}
+function Start-GHeaderEdit($v) {
+    $v.Edit.Text = $v.Text.Text
+    $v.Head.Visibility = 'Collapsed'; $v.Edit.Visibility = 'Visible'
+    $script:gHdrEdit = $v
+    [void]$v.Edit.Focus(); $v.Edit.SelectAll()
+}
+function New-GHeaderMenu($v) {
+    $cm = New-Object System.Windows.Controls.ContextMenu; $cm.Style = $script:app.FindResource('FluentMenu')
+    $items = @(Get-GSocketChoices $script:settings $v.Name | ForEach-Object { $_ } | ForEach-Object { @{ Text = $_.Name; Set = $_.Name; Free = $_.Free; On = $_.On } })
+    if ((Get-FanName $script:settings $v.Name) -ne $v.Name) { $items += @{ Text = 'No name'; Set = ''; Free = $true } }
+    $items += @{ Text = 'Type a name...'; Free = $true }
+    foreach ($it in $items) {
+        $mi = New-Object System.Windows.Controls.MenuItem; $mi.Style = $script:app.FindResource('FluentMenuItem')
+        # an access key would eat the first underscore of CPU_FAN
+        $tx = New-Object System.Windows.Controls.TextBlock; $tx.Text = $it.Text; $mi.Header = $tx
+        [System.Windows.Automation.AutomationProperties]::SetName($mi, $it.Text)
+        $mi.IsEnabled = $it.Free; $mi.IsChecked = [bool]$it.On; $mi.Tag = @($v, $it.Set)
+        if (-not $it.Free) { $mi.Opacity = 0.4 }
+        $mi.Add_Click({ param($s, $e)
+            if ($null -eq $s.Tag[1]) { Start-GHeaderEdit $s.Tag[0] } else { Set-GHeaderName $s.Tag[0].Name ([string]$s.Tag[1]) }
+        })
+        [void]$cm.Items.Add($mi)
+    }
+    return $cm
 }
 $script:gHdrFocus = $null
 # live speeds; the list is rebuilt only when the headers, their jobs or their

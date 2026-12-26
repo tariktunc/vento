@@ -37,10 +37,14 @@ stream — so FPS works on any GPU without a vendor SDK.
   the graphics card fan (NVIDIA) each take Auto, a fixed percentage or a target RPM that
   Vento holds. AMD cards can join in Settings (experimental, older cards only); Intel cards
   keep their own fan control and Vento shows their speed.
-- **Headers on their own** — Settings lets each motherboard fan header run with the case
-  fans, on its own (own speed, curve and Zero RPM) or stay with the BIOS. **Identify** runs one
-  fan at full speed for a few seconds, so you know which one you are setting; then give it a
-  name. A header named after a pump keeps at least 60 % and never stops.
+- **Case fans, together or one by one** — the Case fans row sets every case fan at once, and
+  the fans it drives are listed under it. Switch one on to give it its own speed, curve and
+  Zero RPM; switch it off and it follows Case fans again. At least one fan always follows.
+- **Real socket names** — Settings offers the fan sockets your board reports (CPU_FAN,
+  CHA_FAN1 ...). Boards don't say which header of the fan chip each one is, so **Identify**
+  runs one fan at full speed for a few seconds and you pick its socket; until then a header
+  keeps the name or number the board gives it. A header named after a pump keeps at least
+  60 % and never stops, and any header can stay with the BIOS.
 - **Fan calibration** — a one-minute run finds the lowest speed each fan can hold and its
   top speed, so slow settings don't stall it.
 - **Zero RPM** — case fans and graphics card that can stand still may stop below a temperature
@@ -140,7 +144,7 @@ build\build-exe.ps1     # compiles Vento.exe (launcher with icon + UAC manifest)
 ISCC.exe installer\vento.iss   # builds dist\VentoSetup.exe (Inno Setup 6)
 ```
 
-Tagging a release (`git tag v1.11.0 && git push --tags`) builds the installer and publishes
+Tagging a release (`git tag v1.12.0 && git push --tags`) builds the installer and publishes
 it via GitHub Actions. Release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Configuration

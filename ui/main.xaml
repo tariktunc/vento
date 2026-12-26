@@ -545,6 +545,13 @@
                     <TextBlock Grid.Column="4" x:Name="FTACase" Text="Vento curve" Style="{StaticResource Caption}" VerticalAlignment="Center" Visibility="Collapsed"/>
                   </Grid>
                 </Border><!-- /own-rows -->
+                <!-- The case fans by name: follow Case fans, or an own speed (rows built and card placed by app.ps1) -->
+                <Border x:Name="FCaseList" Style="{StaticResource Card}" Padding="16,4,16,4" Margin="28,0,0,4" Visibility="Collapsed">
+                  <StackPanel>
+                    <TextBlock Text="Case fans sets them all. Switch one on to give it its own speed." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,2"/>
+                    <StackPanel x:Name="FCaseRows"/>
+                  </StackPanel>
+                </Border>
                 <Border x:Name="FRowGpu" Style="{StaticResource SettingsCard}">
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="76"/><ColumnDefinition Width="160"/></Grid.ColumnDefinitions>
@@ -1731,7 +1738,7 @@
               <Border Style="{StaticResource Card}" Padding="16,12,16,4">
                 <StackPanel>
                   <TextBlock Text="Motherboard fan headers" Style="{StaticResource Body}"/>
-                  <TextBlock Text="Identify runs one fan at full speed for a few seconds, so you see which one it is. Name a pump Pump: it then keeps at least 60% and never stops. Case group: run together. Own: its own row on the Fans page. BIOS: Vento leaves it alone, the right choice for a pump." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                  <TextBlock Text="Identify runs one fan at full speed for a few seconds, so you see which one it is. The pencil lists the sockets your board reports. Name a pump Pump: it then keeps at least 60% and never stops. Case fans: follows that row on the Fans page. Own speed: has its own. BIOS: Vento leaves it alone, the right choice for a pump." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                   <StackPanel x:Name="CaseGroupRows"/>
                 </StackPanel>
               </Border>
